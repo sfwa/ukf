@@ -1109,10 +1109,10 @@ class DynamicMeasurementVector
   InnovationVector calculate_innovation(
       const DynamicMeasurementVector& z) const {
     const bool mismatched = (field_offsets != z.field_offsets);
-    InnovationVector temp(
-        mismatched ? shared_covariance_offset(
-                         static_cast<std::size_t>(Base::size()), z)
-                   : covariance_size());
+    InnovationVector temp(mismatched
+                              ? shared_covariance_offset(
+                                    static_cast<std::size_t>(Base::size()), z)
+                              : covariance_size());
     (calculate_field_innovation<Fields>(z, temp, mismatched), ...);
     return temp;
   }

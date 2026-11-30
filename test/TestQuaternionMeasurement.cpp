@@ -635,9 +635,8 @@ TEST(QuaternionMeasurementTest, SplitEditsTakeEffect) {
   }
 }
 
-using NegWeightQState =
-    UKF::StateVector<UKF::Field<330, UKF::Quaternion>,
-                     UKF::Field<331, UKF::Vector<3>>>;
+using NegWeightQState = UKF::StateVector<UKF::Field<330, UKF::Quaternion>,
+                                         UKF::Field<331, UKF::Vector<3>>>;
 using NegWeightQMeas =
     UKF::FixedMeasurementVector<UKF::Field<332, UKF::Quaternion>>;
 
@@ -691,4 +690,74 @@ TEST(QuaternionMeasurementTest,
   const UKF::Quaternion mean_q = mean.get_field<332>();
   ASSERT_TRUE(mean_q.coeffs().allFinite());
   EXPECT_LT(rotation_between(mean_q, shift).norm(), real_t(1e-4));
+}
+
+/*
+When MRP_A > 0 and a quaternion sigma offset exceeds a half-turn (||r|| >= f/a),
+perturb_state wraps to the shorter rotation in the opposite hemisphere. Root
+sigma-point deltas must wrap to the matching shadow-set delta so updates move
+toward the observation instead of away from it.
+*/
+using LargeMrpQState = UKF::StateVector<UKF::Field<335, UKF::Quaternion>>;
+using LargeMrpQMeas =
+    UKF::FixedMeasurementVector<UKF::Field<336, UKF::Quaternion>>;
+
+namespace UKF {
+namespace Parameters {
+template <>
+constexpr real_t MRP_A<LargeMrpQState> = real_t(1);
+template <>
+constexpr real_t MRP_A<LargeMrpQMeas> = real_t(1);
+}  // namespace Parameters
+
+template <>
+template <>
+LargeMrpQState LargeMrpQState::process_model<>(real_t) const {
+  return *this;
+}
+
+template <>
+template <>
+UKF::Quaternion LargeMrpQMeas::expected_measurement<LargeMrpQState, 336>(
+    const LargeMrpQState& state) {
+  return state.get_field<335>();
+}
+}  // namespace UKF
+
+template <typename Filter>
+void check_large_mrp_sigma_offset() {
+  Filter filter;
+  filter.state.template set_field<335>(UKF::Quaternion::Identity());
+  if constexpr (std::is_same_v<Filter,
+                               UKF::Core<LargeMrpQState, LargeMrpQMeas>>) {
+    filter.covariance = UKF::Matrix<3, 3>::Identity() * real_t(4);
+    filter.process_noise_covariance.setZero();
+    filter.measurement_covariance.setConstant(real_t(0.01));
+  } else {
+    filter.root_covariance = UKF::Matrix<3, 3>::Identity() * real_t(2);
+    filter.process_noise_root_covariance.setZero();
+    filter.measurement_root_covariance.setConstant(real_t(0.1));
+  }
+  LargeMrpQMeas z;
+  z.set_field<336>(rotation(real_t(0.2), UKF::Vector<3>::UnitZ()));
+  if constexpr (std::is_same_v<Filter, UKF::SquareRootParameterEstimationCore<
+                                           LargeMrpQState, LargeMrpQMeas>>) {
+    ASSERT_TRUE(filter.step(z));
+  } else {
+    ASSERT_TRUE(filter.measurement_step(z));
+  }
+  const UKF::Vector<3> rot = rotation_between(
+      filter.state.template get_field<335>(), UKF::Quaternion::Identity());
+  EXPECT_GT(rot.z(), real_t(0.15));
+  EXPECT_LT(rot.z(), real_t(0.25));
+  EXPECT_LT(rot.head<2>().norm(), real_t(1e-4));
+}
+
+TEST(QuaternionMeasurementTest,
+     LargeMrpSigmaOffsetPreservesWrappedCrossCovariance) {
+  check_large_mrp_sigma_offset<UKF::Core<LargeMrpQState, LargeMrpQMeas>>();
+  check_large_mrp_sigma_offset<
+      UKF::SquareRootCore<LargeMrpQState, LargeMrpQMeas>>();
+  check_large_mrp_sigma_offset<
+      UKF::SquareRootParameterEstimationCore<LargeMrpQState, LargeMrpQMeas>>();
 }

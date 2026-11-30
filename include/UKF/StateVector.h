@@ -486,8 +486,8 @@ inline Vector<4> quaternion_sigma_mean(const Eigen::MatrixBase<Derived>& sigma,
       if (!(max_abs > real_t(0)) || !std::isfinite(max_abs)) {
         return Vector<4>::Constant(std::numeric_limits<real_t>::quiet_NaN());
       }
-      sum += quaternion_to_rotation_vector<T>(
-          Quaternion(point_vec / max_abs) * center_conjugate);
+      sum += quaternion_to_rotation_vector<T>(Quaternion(point_vec / max_abs) *
+                                              center_conjugate);
       continue;
     }
     /* quaternion_to_rotation_vector is invariant to positive scaling, so
@@ -1050,19 +1050,86 @@ its attitude blocks by delta, for cancellation-aware covariance checks.
 template <typename State>
 typename State::StateVectorDelta transported_reference_diagonal(
     const typename State::CovarianceMatrix& reference,
-    const typename State::StateVectorDelta& delta) {
+    [[maybe_unused]] const typename State::StateVectorDelta& delta) {
   typename State::StateVectorDelta diag = reference.diagonal();
   if constexpr (AttitudeReset<State>::has_quaternion) {
-    AttitudeReset<State>::for_each(delta, [&](std::size_t offset,
-                                              const Matrix<3, 3>& reset) {
-      const Matrix<3, 3> block =
-          reference.template block<3, 3>(offset, offset);
-      diag.template segment<3>(offset) =
-          (reset * block * reset.transpose()).diagonal();
-    });
+    AttitudeReset<State>::for_each(
+        delta, [&](std::size_t offset, const Matrix<3, 3>& reset) {
+          const auto idx =
+              static_cast<typename State::CovarianceMatrix::Index>(offset);
+          const Matrix<3, 3> block = reference.template block<3, 3>(idx, idx);
+          diag.template segment<3>(idx) =
+              (reset * block * reset.transpose()).diagonal();
+        });
   }
   return diag;
 }
+
+/*
+Build tangent-space sigma-point deltas directly from the scaled covariance
+root used by StateVector::calculate_sigma_point_distribution. Euclidean fields
+avoid (x + s) - x cancellation on large state values, while periodic fields
+preserve the wrapped tangent deltas of the generated sigma points (Angle
+offsets exceeding pi and Quaternion MRP offsets exceeding a half-turn when
+MRP_A > 0).
+*/
+template <typename State>
+struct RootSigmaDeltas {
+  static constexpr bool direct = false;
+};
+
+template <typename... Fields>
+struct RootSigmaDeltas<StateVector<Fields...>> {
+  using State = StateVector<Fields...>;
+  static constexpr bool direct = true;
+
+  static typename State::SigmaPointDeltas from_root(
+      const typename State::CovarianceMatrix& scaled_root) {
+    constexpr std::size_t n = State::covariance_size();
+    typename State::SigmaPointDeltas deltas;
+    deltas.col(0).setZero();
+    deltas.template middleCols<n>(1) = scaled_root;
+    deltas.template rightCols<n>() = -scaled_root;
+    (wrap_field<Fields>(deltas), ...);
+    return deltas;
+  }
+
+ private:
+  using Deltas = typename State::SigmaPointDeltas;
+
+  template <typename FieldType>
+  static void wrap_field([[maybe_unused]] Deltas& deltas) {
+    using T = typename FieldType::type;
+    if constexpr (std::is_same_v<T, Angle>) {
+      using Index = typename State::SigmaPointDeltas::Index;
+      constexpr Index offset = static_cast<Index>(
+          get_field_covariance_offset<0, Fields...>(FieldType::key));
+      for (Index c = 1; c < deltas.cols(); ++c) {
+        deltas(offset, c) = wrap_angle(deltas(offset, c));
+      }
+    } else if constexpr (std::is_same_v<T, Quaternion> &&
+                         Parameters::MRP_A<State> > real_t(0)) {
+      using Index = typename State::SigmaPointDeltas::Index;
+      constexpr Index offset = static_cast<Index>(
+          get_field_covariance_offset<0, Fields...>(FieldType::key));
+      constexpr real_t half_turn =
+          Parameters::MRP_F<State> / Parameters::MRP_A<State>;
+      constexpr real_t half_turn_sq = half_turn * half_turn;
+      constexpr Index n = static_cast<Index>(State::covariance_size());
+      for (Index c = 0; c < n; ++c) {
+        const Vector<3> r = deltas.template block<3, 1>(offset, c + 1);
+        const real_t x_2 = r.squaredNorm();
+        if (!(x_2 < half_turn_sq)) {
+          const Quaternion d_q = rotation_vector_to_quaternion<State>(r);
+          deltas.template block<3, 1>(offset, c + 1) =
+              quaternion_to_rotation_vector<State>(d_q);
+          deltas.template block<3, 1>(offset, c + n + 1) =
+              quaternion_to_rotation_vector<State>(d_q.conjugate());
+        }
+      }
+    }
+  }
+};
 
 }  // namespace Detail
 

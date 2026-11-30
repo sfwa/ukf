@@ -1533,8 +1533,7 @@ using NonTriangularMeas =
 namespace UKF {
 template <>
 template <>
-UKF::Vector<2>
-NonTriangularMeas::expected_measurement<NonTriangularState, 229>(
+UKF::Vector<2> NonTriangularMeas::expected_measurement<NonTriangularState, 229>(
     const NonTriangularState& state) {
   return state;
 }

@@ -1434,8 +1434,8 @@ TEST(CoreTest, MultiScaleCovarianceRootPreservesSingularAndRejectsIndefinite) {
   Mat3 indefinite = Mat3::Zero();
   indefinite.diagonal() << real_t(1e8), real_t(-1.0), real_t(1.0);
   const Vec3 ref_diag(real_t(1e8), real_t(1.0), real_t(1.0));
-  EXPECT_FALSE(UKF::Detail::covariance_root_with_scales(indefinite, root,
-                                                        &ref_diag));
+  EXPECT_FALSE(
+      UKF::Detail::covariance_root_with_scales(indefinite, root, &ref_diag));
   EXPECT_FALSE(UKF::Detail::covariance_root(indefinite, root));
 
   /* Reject a zero-diagonal row coupled to a small-scale row alongside a huge
@@ -1490,7 +1490,9 @@ TEST(CoreTest, DefaultConstructedFixedCoreCopiesCleanly) {
   EXPECT_TRUE(filter.get_sigma_points().isZero());
   EXPECT_TRUE(filter.innovation.isZero());
   EXPECT_TRUE(filter.innovation_covariance.isZero());
-  const auto copy = filter;
+  auto copy = filter;
   EXPECT_TRUE(copy.innovation.isZero());
   EXPECT_TRUE(copy.innovation_covariance.isZero());
+  copy.innovation.setConstant(real_t(1));
+  EXPECT_TRUE(filter.innovation.isZero());
 }

@@ -84,9 +84,9 @@ When a measurement contains a tiny-scale redundant copy of another channel
 (whiten) must eliminate the well-conditioned channel first so a tiny
 perturbation on the first channel is not amplified by 1/e.
 */
-using RedundantState = UKF::StateVector<UKF::Field<2, real_t>>;
+using RedundantState = UKF::StateVector<UKF::Field<810, real_t>>;
 using RedundantMeasurement =
-    UKF::FixedMeasurementVector<UKF::Field<3, UKF::Vector<2>>>;
+    UKF::FixedMeasurementVector<UKF::Field<811, UKF::Vector<2>>>;
 
 namespace UKF {
 template <>
@@ -98,7 +98,7 @@ RedundantState RedundantState::process_model<>(real_t, const real_t&) const {
 template <>
 template <>
 UKF::Vector<2>
-RedundantMeasurement::expected_measurement<RedundantState, 3, real_t>(
+RedundantMeasurement::expected_measurement<RedundantState, 811, real_t>(
     const RedundantState& state, const real_t& scale) {
   return UKF::Vector<2>(scale * state(0), state(0));
 }

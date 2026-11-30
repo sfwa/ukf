@@ -100,9 +100,8 @@ bool smoothing_gain(const MatrixType& predicted, const MatrixType& cross,
   typename MatrixType::ColXpr::PlainObject scale;
   MatrixType correlation;
   real_t tolerance;
-  if (!cross.allFinite() ||
-      !equilibrate_symmetric_covariance(predicted, scale, correlation,
-                                        tolerance)) {
+  if (!cross.allFinite() || !equilibrate_symmetric_covariance(
+                                predicted, scale, correlation, tolerance)) {
     return false;
   }
   const MatrixType right = scale.asDiagonal() * cross.transpose();

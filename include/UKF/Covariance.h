@@ -119,9 +119,9 @@ bool covariance_root_with_scales(
   DiagVector scale(n);
   DiagVector inv_scale(n);
   for (Index i = 0; i < n; ++i) {
-    const Scalar ref_i =
-        reference_diagonal ? std::max((*reference_diagonal)(i), Scalar(0))
-                           : Scalar(0);
+    const Scalar ref_i = reference_diagonal
+                             ? std::max((*reference_diagonal)(i), Scalar(0))
+                             : Scalar(0);
     const Scalar diag = covariance(i, i);
     const Scalar var = std::max(diag, ref_i);
     if (var > Scalar(0)) {
@@ -186,9 +186,9 @@ bool covariance_root_with_scales(
     return false;
   }
   for (Index i = 0; i < n; ++i) {
-    const Scalar ref_i =
-        reference_diagonal ? std::max((*reference_diagonal)(i), Scalar(0))
-                           : Scalar(0);
+    const Scalar ref_i = reference_diagonal
+                             ? std::max((*reference_diagonal)(i), Scalar(0))
+                             : Scalar(0);
     if (covariance(i, i) == Scalar(0) && ref_i == Scalar(0)) {
       /* A zero variance in a PSD matrix means an exactly zero row. The
          eigensolver can leave roundoff here, which row-relative whitening
@@ -216,9 +216,9 @@ bool covariance_root(const MatrixType& covariance, MatrixType& root,
     return covariance_root_with_scales(covariance, root, &ref,
                                        repaired_covariance);
   }
-  return covariance_root_with_scales(
-      covariance, root, static_cast<const DiagVector*>(nullptr),
-      repaired_covariance);
+  return covariance_root_with_scales(covariance, root,
+                                     static_cast<const DiagVector*>(nullptr),
+                                     repaired_covariance);
 }
 
 }  // namespace Detail

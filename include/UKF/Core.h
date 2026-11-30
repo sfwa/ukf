@@ -89,16 +89,11 @@ void calculate_cross_correlation(ResultType& result, const StateDeltas& w_prime,
 
 /*
 A StateVector builds sigma points directly from the columns of the scaled
-covariance root; its tangent-space deltas are therefore exact without
-round-tripping through the state representation. Custom state types retain
-their own calculate_sigma_point_deltas implementation.
+covariance root; its tangent-space deltas are therefore exact (with periodic
+fields wrapped to match calculate_sigma_point_distribution) without
+round-tripping Euclidean fields through the state representation. Custom state
+types retain their own calculate_sigma_point_deltas implementation.
 */
-template <typename State>
-struct IsStateVector : std::false_type {};
-
-template <typename... Fields>
-struct IsStateVector<StateVector<Fields...>> : std::true_type {};
-
 template <typename StateVectorType>
 typename StateVectorType::SigmaPointDeltas sigma_point_deltas_from_root(
     [[maybe_unused]] const StateVectorType& state,
@@ -106,13 +101,8 @@ typename StateVectorType::SigmaPointDeltas sigma_point_deltas_from_root(
         scaled_root,
     [[maybe_unused]] const typename StateVectorType::SigmaPointDistribution&
         points) {
-  if constexpr (IsStateVector<StateVectorType>::value) {
-    constexpr std::size_t n = StateVectorType::covariance_size();
-    typename StateVectorType::SigmaPointDeltas deltas;
-    deltas.col(0).setZero();
-    deltas.template middleCols<n>(1) = scaled_root;
-    deltas.template rightCols<n>() = -scaled_root;
-    return deltas;
+  if constexpr (RootSigmaDeltas<StateVectorType>::direct) {
+    return RootSigmaDeltas<StateVectorType>::from_root(scaled_root);
   } else {
     return state.calculate_sigma_point_deltas(points);
   }
@@ -305,8 +295,7 @@ template <typename CrossType, typename InnovationType, typename RootType>
       for (Index i = k + 1; i < size; ++i) {
         tail_max = std::max(tail_max, std::abs(root(i, k)));
       }
-      if (diag_abs > tolerance * head_max &&
-          Scalar(16) * diag_abs < tail_max) {
+      if (diag_abs > tolerance * head_max && Scalar(16) * diag_abs < tail_max) {
         needs_reorder = true;
         break;
       }
@@ -1102,10 +1091,9 @@ class Core {
     const typename StateVectorType::StateVectorDelta prior_diag =
         covariance.diagonal();
     typename StateVectorType::CovarianceMatrix posterior_root;
-    if (!updated_state.allFinite() ||
-        !Detail::covariance_root_with_scales(updated_covariance, posterior_root,
-                                             &prior_diag,
-                                             &updated_covariance)) {
+    if (!updated_state.allFinite() || !Detail::covariance_root_with_scales(
+                                          updated_covariance, posterior_root,
+                                          &prior_diag, &updated_covariance)) {
       return false;
     }
 

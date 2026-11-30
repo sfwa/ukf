@@ -53,8 +53,7 @@ typename MatrixType::Index rank_update_lower(
   Larger downdates on nearly singular pivots return k so callers can rebuild
   the factor from the covariance.
   */
-  const Scalar tolerance =
-      Scalar(16) * std::numeric_limits<Scalar>::epsilon();
+  const Scalar tolerance = Scalar(16) * std::numeric_limits<Scalar>::epsilon();
   using Workspace = Eigen::Matrix<Scalar, MatrixType::MaxRowsAtCompileTime,
                                   VectorsType::MaxColsAtCompileTime>;
   Workspace work = Workspace::Zero();
