@@ -1491,3 +1491,81 @@ TEST(SquareRootParameterEstimationTest, QuaternionStaysUnitLength) {
   EXPECT_LT(attitude_difference(filter.state.get_field<225>(), truth),
             real_t(0.01));
 }
+
+TEST(SquareRootCoreTest,
+     RankUpdateRejectsIndefiniteAndPreservesCrossTermsNearSingularPivot) {
+  const real_t sqrt_eps = std::sqrt(std::numeric_limits<real_t>::epsilon());
+  UKF::Matrix<3, 3> l = UKF::Matrix<3, 3>::Zero();
+  l(0, 0) = real_t(1);
+  l(1, 0) = real_t(1);
+  l(1, 1) = real_t(0.5) * sqrt_eps;
+  l(2, 2) = real_t(1);
+
+  /* An indefinite downdate with |v(1)| > L(1,1) but < sqrt(eps)*||row|| must
+     return pivot index 1 and be rejected by calculate_updated_root. Choosing
+     v(2) near 1 amplifies the cross-term Schur complement well past 48*eps. */
+  UKF::Vector<3> indef_v(real_t(0), real_t(0.8) * sqrt_eps, real_t(0.999));
+  UKF::Matrix<3, 3> work = l;
+  EXPECT_EQ(1, UKF::Detail::rank_update_lower(work, indef_v, real_t(-1)));
+  UKF::Matrix<3, 3> updated;
+  EXPECT_FALSE(
+      UKF::Detail::calculate_updated_root(l, updated, indef_v, real_t(-1)));
+
+  /* An exact downdate v(1) == L(1,1) must rebuild cleanly and preserve the
+     cross term P(1,2) = -v(1)*v(2). */
+  UKF::Vector<3> exact_v(real_t(0), l(1, 1), real_t(0.5));
+  work = l;
+  EXPECT_EQ(1, UKF::Detail::rank_update_lower(work, exact_v, real_t(-1)));
+  ASSERT_TRUE(
+      UKF::Detail::calculate_updated_root(l, updated, exact_v, real_t(-1)));
+  const UKF::Matrix<3, 3> expected =
+      l * l.transpose() - exact_v * exact_v.transpose();
+  const UKF::Matrix<3, 3> actual = updated * updated.transpose();
+  const real_t tol =
+      real_t(64) * std::numeric_limits<real_t>::epsilon() * expected.norm();
+  EXPECT_LT((actual - expected).cwiseAbs().maxCoeff(), tol);
+}
+
+using NonTriangularState = UKF::StateVector<UKF::Field<228, UKF::Vector<2>>>;
+using NonTriangularMeas =
+    UKF::FixedMeasurementVector<UKF::Field<229, UKF::Vector<2>>>;
+
+namespace UKF {
+template <>
+template <>
+UKF::Vector<2>
+NonTriangularMeas::expected_measurement<NonTriangularState, 229>(
+    const NonTriangularState& state) {
+  return state;
+}
+}  // namespace UKF
+
+TEST(SquareRootCoreTest, NonLowerTriangularRootCovarianceInMeasurementStep) {
+  UKF::Matrix<2, 2> symmetric_root;
+  symmetric_root << real_t(1.0), real_t(0.5), real_t(0.5), real_t(1.0);
+  const UKF::Matrix<2, 2> prior = symmetric_root * symmetric_root.transpose();
+
+  UKF::Core<NonTriangularState, NonTriangularMeas> standard;
+  standard.state << real_t(1), real_t(-2);
+  standard.covariance = prior;
+  standard.process_noise_covariance.setZero();
+  standard.measurement_covariance << real_t(0.25), real_t(0.5);
+
+  UKF::SquareRootCore<NonTriangularState, NonTriangularMeas> root;
+  root.state = standard.state;
+  root.root_covariance = symmetric_root;
+  root.process_noise_root_covariance.setZero();
+  root.measurement_root_covariance =
+      standard.measurement_covariance.array().sqrt().matrix();
+
+  NonTriangularMeas z;
+  z << real_t(2), real_t(-1);
+  ASSERT_TRUE(standard.measurement_step(z));
+  ASSERT_TRUE(root.measurement_step(z));
+  EXPECT_EQ(real_t(0), root.root_covariance(0, 1));
+  const real_t tol = precision_tolerance(1e-12, 1e-5);
+  EXPECT_LT((root.state - standard.state).norm(), tol);
+  const UKF::Matrix<2, 2> root_cov =
+      root.root_covariance * root.root_covariance.transpose();
+  EXPECT_LT((root_cov - standard.covariance).cwiseAbs().maxCoeff(), tol);
+}

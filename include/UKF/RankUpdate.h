@@ -47,8 +47,14 @@ typename MatrixType::Index rank_update_lower(
   The workspace has the largest size the factor and vectors can take, and
   is zeroed in full, so that no part of it is ever read before it has a
   value, whatever a compiler can work out about the sizes.
+
+  A negligible-pivot pass-through drops cross terms entry * work(j, i) which
+  are linear in entry, so the tolerance must be O(epsilon), not sqrt(epsilon).
+  Larger downdates on nearly singular pivots return k so callers can rebuild
+  the factor from the covariance.
   */
-  const Scalar tolerance = std::sqrt(std::numeric_limits<Scalar>::epsilon());
+  const Scalar tolerance =
+      Scalar(16) * std::numeric_limits<Scalar>::epsilon();
   using Workspace = Eigen::Matrix<Scalar, MatrixType::MaxRowsAtCompileTime,
                                   VectorsType::MaxColsAtCompileTime>;
   Workspace work = Workspace::Zero();

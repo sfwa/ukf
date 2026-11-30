@@ -77,3 +77,57 @@ TEST(InnovationScalingTest, SplitPosteriorUsesThePublicInnovationCovariance) {
   EXPECT_NEAR(real_t(0.25), filter.state(1), real_t(1e-5));
   EXPECT_NEAR(real_t(0.75), filter.covariance(1, 1), real_t(1e-5));
 }
+
+/*
+When a measurement contains a tiny-scale redundant copy of another channel
+([e * x, x] with zero noise), both Core (SemidefiniteFactor) and SquareRootCore
+(whiten) must eliminate the well-conditioned channel first so a tiny
+perturbation on the first channel is not amplified by 1/e.
+*/
+using RedundantState = UKF::StateVector<UKF::Field<2, real_t>>;
+using RedundantMeasurement =
+    UKF::FixedMeasurementVector<UKF::Field<3, UKF::Vector<2>>>;
+
+namespace UKF {
+template <>
+template <>
+RedundantState RedundantState::process_model<>(real_t, const real_t&) const {
+  return *this;
+}
+
+template <>
+template <>
+UKF::Vector<2>
+RedundantMeasurement::expected_measurement<RedundantState, 3, real_t>(
+    const RedundantState& state, const real_t& scale) {
+  return UKF::Vector<2>(scale * state(0), state(0));
+}
+}  // namespace UKF
+
+TEST(InnovationScalingTest, RedundantTinyScaleChannelDoesNotAmplifyNoise) {
+  const real_t scale =
+      sizeof(real_t) == sizeof(float) ? real_t(1e-6) : real_t(1e-14);
+  const real_t perturb =
+      sizeof(real_t) == sizeof(float) ? real_t(1e-7) : real_t(1e-16);
+  RedundantMeasurement z;
+  z << scale + perturb, real_t(1);
+
+  UKF::Core<RedundantState, RedundantMeasurement> standard;
+  standard.state << real_t(0);
+  standard.covariance << real_t(1);
+  standard.process_noise_covariance.setZero();
+  standard.measurement_covariance.setZero();
+
+  UKF::SquareRootCore<RedundantState, RedundantMeasurement> root;
+  root.state << real_t(0);
+  root.root_covariance << real_t(1);
+  root.process_noise_root_covariance.setZero();
+  root.measurement_root_covariance.setZero();
+
+  ASSERT_TRUE(standard.step(real_t(0), z, scale));
+  ASSERT_TRUE(root.step(real_t(0), z, scale));
+  const real_t tol =
+      sizeof(real_t) == sizeof(float) ? real_t(1e-5) : real_t(1e-12);
+  EXPECT_NEAR(real_t(1), standard.state(0), tol);
+  EXPECT_NEAR(real_t(1), root.state(0), tol);
+}

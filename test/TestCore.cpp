@@ -1424,3 +1424,73 @@ TEST(CoreTest, SingularFieldVectorInnovationsKeepUpdating) {
     }
   }
 }
+
+TEST(CoreTest, MultiScaleCovarianceRootPreservesSingularAndRejectsIndefinite) {
+  using Mat3 = UKF::Matrix<3, 3>;
+  using Vec3 = UKF::Vector<3>;
+  Mat3 root;
+
+  /* Reject a small-scale negative variance alongside a large-scale state. */
+  Mat3 indefinite = Mat3::Zero();
+  indefinite.diagonal() << real_t(1e8), real_t(-1.0), real_t(1.0);
+  const Vec3 ref_diag(real_t(1e8), real_t(1.0), real_t(1.0));
+  EXPECT_FALSE(UKF::Detail::covariance_root_with_scales(indefinite, root,
+                                                        &ref_diag));
+  EXPECT_FALSE(UKF::Detail::covariance_root(indefinite, root));
+
+  /* Reject a zero-diagonal row coupled to a small-scale row alongside a huge
+     unrelated row. */
+  Mat3 zero_coupled = Mat3::Zero();
+  zero_coupled(0, 1) = zero_coupled(1, 0) = real_t(1e-6);
+  zero_coupled(1, 1) = real_t(1e-6);
+  zero_coupled(2, 2) = real_t(1e6);
+  EXPECT_FALSE(UKF::Detail::covariance_root(zero_coupled, root));
+
+  /* Preserve a genuinely PSD singular multi-scale covariance without wiping
+     out the small-scale conditional variance. */
+  Mat3 l_true;
+  l_true << real_t(1e4), 0, 0, real_t(1e-2), real_t(1e-2), 0, real_t(1e4), 0, 0;
+  const Mat3 psd = l_true * l_true.transpose();
+  Mat3 repaired = psd;
+  ASSERT_TRUE(UKF::Detail::covariance_root(psd, root, real_t(0), &repaired));
+  const real_t rel_tol = precision_tolerance(1e-11, 1e-4);
+  EXPECT_NEAR(real_t(1e-2), root(1, 1), rel_tol * real_t(1e-2));
+  EXPECT_NEAR(psd(1, 1), repaired(1, 1), rel_tol * psd(1, 1));
+
+  /* Full cancellation down to -eps relative to positive prior variances is
+     still accepted and repaired to zero. */
+  const real_t eps = std::numeric_limits<real_t>::epsilon();
+  UKF::Matrix<2, 2> cancelled = UKF::Matrix<2, 2>::Identity() * (-eps);
+  UKF::Matrix<2, 2> cancelled_root;
+  const UKF::Vector<2> unit_ref = UKF::Vector<2>::Ones();
+  ASSERT_TRUE(UKF::Detail::covariance_root_with_scales(
+      cancelled, cancelled_root, &unit_ref, &cancelled));
+  EXPECT_TRUE(cancelled_root.isZero());
+  EXPECT_TRUE(cancelled.isZero());
+}
+
+TEST(CoreTest, EquilibrationRejectsNegativeDominatedMatrices) {
+  const real_t small_pos =
+      sizeof(real_t) == sizeof(float) ? real_t(1e-10) : real_t(1e-20);
+  const real_t large_neg =
+      sizeof(real_t) == sizeof(float) ? real_t(-1e-6) : real_t(-1e-16);
+  UKF::Matrix<2, 2> indefinite = UKF::Matrix<2, 2>::Zero();
+  indefinite(0, 0) = small_pos;
+  indefinite(1, 1) = large_neg;
+
+  UKF::Detail::SemidefiniteFactor<UKF::Matrix<2, 2>> factor;
+  EXPECT_FALSE(factor.compute(indefinite));
+  UKF::Matrix<2, 2> root;
+  EXPECT_FALSE(UKF::Detail::innovation_root(indefinite, root));
+  EXPECT_FALSE(UKF::Detail::covariance_root(indefinite, root));
+}
+
+TEST(CoreTest, DefaultConstructedFixedCoreCopiesCleanly) {
+  UKF::Core<AdditiveNoiseState, AdditiveNoiseMeasurement> filter;
+  EXPECT_TRUE(filter.get_sigma_points().isZero());
+  EXPECT_TRUE(filter.innovation.isZero());
+  EXPECT_TRUE(filter.innovation_covariance.isZero());
+  const auto copy = filter;
+  EXPECT_TRUE(copy.innovation.isZero());
+  EXPECT_TRUE(copy.innovation_covariance.isZero());
+}

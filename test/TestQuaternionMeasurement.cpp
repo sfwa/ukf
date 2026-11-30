@@ -634,3 +634,61 @@ TEST(QuaternionMeasurementTest, SplitEditsTakeEffect) {
         attitude);
   }
 }
+
+using NegWeightQState =
+    UKF::StateVector<UKF::Field<330, UKF::Quaternion>,
+                     UKF::Field<331, UKF::Vector<3>>>;
+using NegWeightQMeas =
+    UKF::FixedMeasurementVector<UKF::Field<332, UKF::Quaternion>>;
+
+namespace UKF {
+namespace Parameters {
+template <>
+constexpr real_t AlphaSquared<NegWeightQState> = real_t(1e-2);
+template <>
+constexpr real_t Beta<NegWeightQState> = real_t(2);
+template <>
+constexpr real_t Kappa<NegWeightQState> = real_t(0);
+}  // namespace Parameters
+
+template <>
+template <>
+NegWeightQState NegWeightQState::process_model<>(real_t) const {
+  return *this;
+}
+
+template <>
+template <>
+UKF::Quaternion NegWeightQMeas::expected_measurement<NegWeightQState, 332>(
+    const NegWeightQState& state) {
+  return state.get_field<330>();
+}
+}  // namespace UKF
+
+TEST(QuaternionMeasurementTest,
+     MeasurementMeanDoesNotInvertWithNegativeCentralWeight) {
+  ASSERT_LT(UKF::Parameters::Sigma_WM0<NegWeightQState>, real_t(0));
+  NegWeightQState state;
+  state.set_field<330>(UKF::Quaternion::Identity());
+  state.set_field<331>(UKF::Vector<3>::Zero());
+  NegWeightQState::CovarianceMatrix root =
+      NegWeightQState::CovarianceMatrix::Identity() * real_t(0.1);
+  root.diagonal().head<3>() << real_t(1.0), real_t(1.0), real_t(3.2);
+  const real_t sigma_scale =
+      std::sqrt(UKF::Parameters::ScaledDimension<NegWeightQState>);
+  const NegWeightQState::SigmaPointDistribution x =
+      state.calculate_sigma_point_distribution(root * sigma_scale);
+  NegWeightQMeas helper;
+  NegWeightQMeas::SigmaPointDistribution<NegWeightQState> z =
+      helper.calculate_sigma_point_distribution<NegWeightQState>(x);
+  const UKF::Quaternion shift = rotation(real_t(0.02), UKF::Vector<3>::UnitZ());
+  for (int i = 0; i < z.cols(); ++i) {
+    const UKF::Quaternion q = (shift * UKF::Quaternion(z.col(i))).normalized();
+    z.col(i) << q.vec(), q.w();
+  }
+  const NegWeightQMeas mean =
+      helper.calculate_sigma_point_mean<NegWeightQState>(z);
+  const UKF::Quaternion mean_q = mean.get_field<332>();
+  ASSERT_TRUE(mean_q.coeffs().allFinite());
+  EXPECT_LT(rotation_between(mean_q, shift).norm(), real_t(1e-4));
+}

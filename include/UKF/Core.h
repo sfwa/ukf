@@ -88,23 +88,116 @@ void calculate_cross_correlation(ResultType& result, const StateDeltas& w_prime,
 }
 
 /*
-From the lower triangular factor L of A, compute a factor of
+A StateVector builds sigma points directly from the columns of the scaled
+covariance root; its tangent-space deltas are therefore exact without
+round-tripping through the state representation. Custom state types retain
+their own calculate_sigma_point_deltas implementation.
+*/
+template <typename State>
+struct IsStateVector : std::false_type {};
+
+template <typename... Fields>
+struct IsStateVector<StateVector<Fields...>> : std::true_type {};
+
+template <typename StateVectorType>
+typename StateVectorType::SigmaPointDeltas sigma_point_deltas_from_root(
+    [[maybe_unused]] const StateVectorType& state,
+    [[maybe_unused]] const typename StateVectorType::CovarianceMatrix&
+        scaled_root,
+    [[maybe_unused]] const typename StateVectorType::SigmaPointDistribution&
+        points) {
+  if constexpr (IsStateVector<StateVectorType>::value) {
+    constexpr std::size_t n = StateVectorType::covariance_size();
+    typename StateVectorType::SigmaPointDeltas deltas;
+    deltas.col(0).setZero();
+    deltas.template middleCols<n>(1) = scaled_root;
+    deltas.template rightCols<n>() = -scaled_root;
+    return deltas;
+  } else {
+    return state.calculate_sigma_point_deltas(points);
+  }
+}
+
+/*
+Compute the positive pre-subtraction diagonal for a sigma-point covariance
+with negative central weight: WCI * sum_{i>=1} d_i^2 + max(noise_diag, 0).
+Plain loops keep code size small on embedded targets.
+*/
+template <typename StateVectorType, typename DeltasType, typename NoiseType>
+auto sigma_point_reference_diagonal(const DeltasType& deltas,
+                                    const NoiseType& noise) {
+  using Index = typename DeltasType::Index;
+  typename NoiseType::ColXpr::PlainObject ref(deltas.rows());
+  for (Index r = 0; r < deltas.rows(); ++r) {
+    real_t sum_sq = real_t(0);
+    for (Index c = 1; c < deltas.cols(); ++c) {
+      sum_sq += deltas(r, c) * deltas(r, c);
+    }
+    ref(r) = Parameters::Sigma_WCI<StateVectorType> * sum_sq +
+             std::max(noise(r, r), real_t(0));
+  }
+  return ref;
+}
+
+/* Make a computed covariance exactly symmetric. */
+template <typename MatrixType>
+void symmetrise(MatrixType& covariance) {
+  using Index = typename MatrixType::Index;
+  for (Index j = 0; j < covariance.cols(); ++j) {
+    for (Index i = j + 1; i < covariance.rows(); ++i) {
+      const typename MatrixType::Scalar mean =
+          (covariance(i, j) + covariance(j, i)) / 2;
+      covariance(i, j) = mean;
+      covariance(j, i) = mean;
+    }
+  }
+}
+
+/*
+From the lower triangular factor L of A (or a general factor F with
+F F^T = A, triangularised first), compute a lower triangular factor of
 A + weight * sum(v_i v_i^T) over the columns v_i of vectors. Rank-one
 updates or downdates are tried first; if a downdate would lose positive
 definiteness, the factor is rebuilt from the updated covariance, which
-accepts a semidefinite result within roundoff. Return false, leaving the
-input factor unchanged, if the result is indefinite or not finite.
+accepts a semidefinite result within roundoff against each row's prior
+variance. Return false, leaving the input factor unchanged, if the result
+is indefinite or not finite.
 */
 template <typename MatrixType, typename VectorsType>
 bool calculate_updated_root(const MatrixType& factor, MatrixType& updated,
                             const VectorsType& vectors,
                             typename MatrixType::Scalar weight) {
+  using Scalar = typename MatrixType::Scalar;
+  using Index = typename MatrixType::Index;
+  if (!factor.allFinite() || !vectors.allFinite()) {
+    return false;
+  }
+  bool lower_triangular = true;
+  if constexpr (MatrixType::MaxColsAtCompileTime != 1) {
+    for (Index j = 1; j < factor.cols() && lower_triangular; ++j) {
+      for (Index i = 0; i < j; ++i) {
+        if (factor(i, j) != Scalar(0)) {
+          lower_triangular = false;
+          break;
+        }
+      }
+    }
+  }
   updated = factor;
+  if (!lower_triangular) {
+    updated = lower_factor(updated.transpose());
+  }
+  if (!updated.allFinite()) {
+    return false;
+  }
   if (rank_update<Eigen::Lower>(updated, vectors, weight) >= 0) {
     const MatrixType prior = factor * factor.transpose();
     MatrixType covariance = prior;
     covariance.noalias() += (weight * vectors) * vectors.transpose();
-    return covariance_root(covariance, updated, prior.cwiseAbs().maxCoeff());
+    symmetrise(covariance);
+    const typename MatrixType::ColXpr::PlainObject prior_diag =
+        prior.diagonal();
+    return covariance_root_with_scales(covariance, updated, &prior_diag);
   }
   return updated.allFinite();
 }
@@ -186,11 +279,85 @@ template <typename CrossType, typename InnovationType, typename RootType>
   /* A measurement vector reports an unsigned size. */
   const Index size = static_cast<Index>(innovation.size());
   if (innovation_root.rows() != size || innovation_root.cols() != size ||
-      !innovation_root.allFinite()) {
+      cross.cols() != size || !innovation_root.allFinite() ||
+      !cross.allFinite() || !innovation.allFinite()) {
     return false;
   }
   const Scalar tolerance = std::sqrt(std::numeric_limits<Scalar>::epsilon());
   RootType root = innovation_root;
+  /*
+  If a tiny diagonal pivot precedes much larger entries in its column,
+  dividing by that pivot would amplify roundoff in a redundant channel
+  (such as [eps * x, x]). Reordering rows by descending row norm and
+  re-triangularising places the largest-scale channels first; permuting
+  cross columns and innovation entries consistently leaves U*w and U*U^T
+  invariant.
+  */
+  if constexpr (RootType::MaxColsAtCompileTime != 1) {
+    bool needs_reorder = false;
+    for (Index k = 0; k < size - 1; ++k) {
+      const Scalar diag_abs = std::abs(root(k, k));
+      Scalar head_max = Scalar(0);
+      for (Index j = 0; j < k; ++j) {
+        head_max = std::max(head_max, std::abs(root(k, j)));
+      }
+      Scalar tail_max = Scalar(0);
+      for (Index i = k + 1; i < size; ++i) {
+        tail_max = std::max(tail_max, std::abs(root(i, k)));
+      }
+      if (diag_abs > tolerance * head_max &&
+          Scalar(16) * diag_abs < tail_max) {
+        needs_reorder = true;
+        break;
+      }
+    }
+    if (needs_reorder) {
+      Eigen::Matrix<Index, RootType::RowsAtCompileTime, 1, Eigen::ColMajor,
+                    RootType::MaxRowsAtCompileTime, 1>
+          order(size);
+      Eigen::Matrix<Scalar, RootType::RowsAtCompileTime, 1, Eigen::ColMajor,
+                    RootType::MaxRowsAtCompileTime, 1>
+          row_scales(size);
+      for (Index i = 0; i < size; ++i) {
+        order(i) = i;
+        Scalar row_max = Scalar(0);
+        for (Index j = 0; j <= i; ++j) {
+          row_max = std::max(row_max, std::abs(root(i, j)));
+        }
+        row_scales(i) = row_max;
+      }
+      for (Index i = 1; i < size; ++i) {
+        const Index idx = order(i);
+        const Scalar scale_i = row_scales(i);
+        Index j = i;
+        while (j > 0 && row_scales(j - 1) < scale_i) {
+          order(j) = order(j - 1);
+          row_scales(j) = row_scales(j - 1);
+          --j;
+        }
+        order(j) = idx;
+        row_scales(j) = scale_i;
+      }
+      RootType permuted_root;
+      permuted_root.setZero(size, size);
+      CrossType permuted_cross(cross.rows(), size);
+      InnovationType permuted_innovation = innovation;
+      for (Index i = 0; i < size; ++i) {
+        const Index src = order(i);
+        for (Index j = 0; j <= src; ++j) {
+          permuted_root(i, j) = root(src, j);
+        }
+        permuted_cross.col(i) = cross.col(src);
+        permuted_innovation(i) = innovation(src);
+      }
+      root = lower_factor(permuted_root.transpose());
+      if (!root.allFinite()) {
+        return false;
+      }
+      cross = permuted_cross;
+      innovation = permuted_innovation;
+    }
+  }
   for (Index k = 0; k < root.cols(); ++k) {
     const Index rest = root.cols() - k - 1;
     if (std::abs(root(k, k)) > tolerance * root.row(k).head(k).norm()) {
@@ -214,7 +381,7 @@ template <typename CrossType, typename InnovationType, typename RootType>
       innovation(k) = Scalar(0);
     }
   }
-  return true;
+  return cross.allFinite() && innovation.allFinite();
 }
 
 /*
@@ -260,12 +427,26 @@ struct SemidefiniteFactor {
     scale.resize(n);
     order.resize(n);
     for (Index i = 0; i < n; ++i) {
-      scale(i) = covariance(i, i) > Scalar(0)
-                     ? Scalar(1) / std::sqrt(covariance(i, i))
-                     : Scalar(1);
+      if (covariance(i, i) < Scalar(0)) {
+        return false;
+      }
+      if (covariance(i, i) > Scalar(0)) {
+        scale(i) = Scalar(1) / std::sqrt(covariance(i, i));
+      } else {
+        Scalar row_max = Scalar(0);
+        for (Index j = 0; j < n; ++j) {
+          row_max = std::max(row_max, std::abs(covariance(i, j)));
+          row_max = std::max(row_max, std::abs(covariance(j, i)));
+        }
+        scale(i) =
+            row_max > Scalar(0) ? Scalar(1) / std::sqrt(row_max) : Scalar(1);
+      }
       order(i) = i;
     }
     factor = scale.asDiagonal() * covariance * scale.asDiagonal();
+    if (!factor.allFinite()) {
+      return false;
+    }
     Scalar largest = Scalar(0);
     for (Index j = 0; j < n; ++j) {
       for (Index i = 0; i < n; ++i) {
@@ -285,13 +466,11 @@ struct SemidefiniteFactor {
 
     rank = 0;
     for (Index k = 0; k < n; ++k) {
-      Index pivot = k;
+      Scalar max_diag = factor(k, k);
       for (Index i = k + 1; i < n; ++i) {
-        if (factor(i, i) > factor(pivot, pivot)) {
-          pivot = i;
-        }
+        max_diag = std::max(max_diag, factor(i, i));
       }
-      if (factor(pivot, pivot) <= tolerance) {
+      if (max_diag <= tolerance) {
         for (Index j = k; j < n; ++j) {
           for (Index i = j; i < n; ++i) {
             if (std::abs(factor(i, j)) > tolerance) {
@@ -300,6 +479,19 @@ struct SemidefiniteFactor {
           }
         }
         return true;
+      }
+      /* Break ties in unit-variance coordinates in favour of the larger
+         original variance so redundant tiny-scale channels are eliminated
+         after the better-conditioned channels they duplicate. */
+      Index pivot = k;
+      bool found = false;
+      for (Index i = k; i < n; ++i) {
+        if (factor(i, i) >= max_diag - tolerance &&
+            (!found || covariance(order(i), order(i)) >
+                           covariance(order(pivot), order(pivot)))) {
+          pivot = i;
+          found = true;
+        }
       }
       /* Exchange rows and columns k and pivot within the lower triangle. */
       if (pivot != k) {
@@ -398,64 +590,15 @@ bool kalman_gain(const MatrixType& covariance, const CrossType& cross,
   return gain.allFinite();
 }
 
-/* Make a computed covariance exactly symmetric. */
-template <typename MatrixType>
-void symmetrise(MatrixType& covariance) {
-  using Index = typename MatrixType::Index;
-  for (Index j = 0; j < covariance.cols(); ++j) {
-    for (Index i = j + 1; i < covariance.rows(); ++i) {
-      const typename MatrixType::Scalar mean =
-          (covariance(i, j) + covariance(j, i)) / 2;
-      covariance(i, j) = mean;
-      covariance(j, i) = mean;
-    }
-  }
-}
-
 /*
 A successful Cholesky factor already preserves the units of each observation.
-Equilibrate a singular innovation before the spectral fallback, so the size
-of an independent sensor's variance in its chosen units does not determine
-its numerical rank. Restoring the row scales gives a root in the original
-units; whiten tests each pivot against its own row.
+Equilibrate a singular innovation in covariance_root, so the size of an
+independent sensor's variance in its chosen units does not determine its
+numerical rank, and zero-variance rows stay exactly zero.
 */
 template <typename MatrixType>
 bool innovation_root(const MatrixType& covariance, MatrixType& root) {
-  using Scalar = typename MatrixType::Scalar;
-  using Index = typename MatrixType::Index;
-  if (!covariance.allFinite()) {
-    return false;
-  }
-  const Eigen::LLT<MatrixType> llt(covariance);
-  if (llt.info() == Eigen::Success) {
-    root = llt.matrixL();
-    return root.allFinite();
-  }
-
-  typename MatrixType::ColXpr::PlainObject scale(covariance.rows());
-  MatrixType correlation = covariance;
-  for (Index i = 0; i < covariance.rows(); ++i) {
-    scale(i) =
-        covariance(i, i) > Scalar(0) ? std::sqrt(covariance(i, i)) : Scalar(1);
-    correlation.row(i) /= scale(i);
-  }
-  for (Index i = 0; i < covariance.cols(); ++i) {
-    correlation.col(i) /= scale(i);
-  }
-  if (!covariance_root(correlation, root)) {
-    return false;
-  }
-  for (Index i = 0; i < root.rows(); ++i) {
-    if (covariance(i, i) == Scalar(0)) {
-      /* A zero variance in a PSD matrix means an exactly zero row.
-         The eigensolver may leave roundoff here, which the subsequent
-         row-relative whitening would mistake for an observable pivot. */
-      root.row(i).setZero();
-    } else {
-      root.row(i) *= scale(i);
-    }
-  }
-  return root.allFinite();
+  return covariance_root(covariance, root);
 }
 
 /* Draw a fresh measurement prior in the state's local error coordinates. */
@@ -467,9 +610,13 @@ bool draw_measurement_prior(const S& state,
   if (!state.allFinite() || !root.allFinite()) {
     return false;
   }
-  points = state.calculate_sigma_point_distribution(
-      root * std::sqrt(Parameters::ScaledDimension<S>));
-  deltas = state.calculate_sigma_point_deltas(points);
+  const typename S::CovarianceMatrix scaled_root =
+      root * std::sqrt(Parameters::ScaledDimension<S>);
+  if (!scaled_root.allFinite()) {
+    return false;
+  }
+  points = state.calculate_sigma_point_distribution(scaled_root);
+  deltas = sigma_point_deltas_from_root(state, scaled_root, points);
   return points.allFinite() && deltas.allFinite();
 }
 
@@ -588,6 +735,7 @@ class Core {
     sigma_points.setZero();
     w_prime.setZero();
     if constexpr (MeasurementVectorType::RowsAtCompileTime != Eigen::Dynamic) {
+      z_prime.setZero();
       innovation.setZero();
       innovation_covariance.setZero();
     }
@@ -737,16 +885,22 @@ class Core {
     const real_t sigma_scale =
         std::sqrt(Parameters::ScaledDimension<StateVectorType>);
     typename StateVectorType::CovarianceMatrix root;
-    if (!Detail::covariance_root(covariance, root)) {
+    if (!state.allFinite() || !Detail::covariance_root(covariance, root)) {
       return false;
     }
-    sigma_points = state.calculate_sigma_point_distribution(root * sigma_scale);
+    const typename StateVectorType::CovarianceMatrix scaled_root =
+        root * sigma_scale;
+    if (!scaled_root.allFinite()) {
+      return false;
+    }
+    sigma_points = state.calculate_sigma_point_distribution(scaled_root);
 
     constexpr bool trace = !std::is_null_pointer_v<Cross>;
     [[maybe_unused]] std::conditional_t<
         trace, typename StateVectorType::SigmaPointDeltas, bool> prior_deltas;
     if constexpr (trace) {
-      prior_deltas = state.calculate_sigma_point_deltas(sigma_points);
+      prior_deltas = Detail::sigma_point_deltas_from_root(state, scaled_root,
+                                                          sigma_points);
     }
 
     /* Propagate the sigma points through the process model. */
@@ -760,27 +914,54 @@ class Core {
     typename StateVectorType::CovarianceMatrix predicted_covariance =
         StateVectorType::calculate_sigma_point_covariance(w_prime);
     predicted_covariance += process_noise_covariance;
-    if (!predicted_state.allFinite() ||
-        !Detail::covariance_root(predicted_covariance, root, real_t(0),
-                                 &predicted_covariance)) {
+    Detail::symmetrise(predicted_covariance);
+    bool valid_predicted = false;
+    if (predicted_state.allFinite()) {
+      valid_predicted = Detail::covariance_root(
+          predicted_covariance, root, real_t(0), &predicted_covariance);
+      if (!valid_predicted) {
+        if constexpr (Parameters::Sigma_WC0<StateVectorType> < real_t(0)) {
+          const typename StateVectorType::StateVectorDelta ref_diag =
+              Detail::sigma_point_reference_diagonal<StateVectorType>(
+                  w_prime, process_noise_covariance);
+          valid_predicted = Detail::covariance_root_with_scales(
+              predicted_covariance, root, &ref_diag, &predicted_covariance);
+        }
+      }
+    }
+    if (!valid_predicted) {
       return false;
     }
 
+    [[maybe_unused]] std::conditional_t<
+        trace, typename StateVectorType::CovarianceMatrix, bool> candidate;
     if constexpr (trace) {
-      typename StateVectorType::CovarianceMatrix candidate;
       Detail::calculate_cross_correlation<StateVectorType>(
           candidate, prior_deltas, w_prime);
       if (!candidate.allFinite()) return false;
-      *cross = candidate;
+    }
+
+    /* Include the additive noise in measurement and cross covariance before
+       committing the public prediction state and covariance. */
+    const typename StateVectorType::CovarianceMatrix next_scaled_root =
+        root * sigma_scale;
+    if (!next_scaled_root.allFinite()) {
+      return false;
+    }
+    sigma_points =
+        predicted_state.calculate_sigma_point_distribution(next_scaled_root);
+    w_prime = Detail::sigma_point_deltas_from_root(
+        predicted_state, next_scaled_root, sigma_points);
+    if (!sigma_points.allFinite()) {
+      return false;
     }
 
     /* Commit the prediction only once it is known to be valid. */
+    if constexpr (trace) {
+      *cross = candidate;
+    }
     state = predicted_state;
     covariance = predicted_covariance;
-
-    /* Include the additive noise in measurement and cross covariance. */
-    sigma_points = state.calculate_sigma_point_distribution(root * sigma_scale);
-    w_prime = state.calculate_sigma_point_deltas(sigma_points);
     prior_valid = true;
     return true;
   }
@@ -831,12 +1012,28 @@ class Core {
     typename MeasurementVectorType::CovarianceMatrix
         predicted_innovation_covariance = spread + noise;
     Detail::symmetrise(predicted_innovation_covariance);
-    /* The innovation covariance must be positive semidefinite. */
+    /* The innovation covariance must be positive semidefinite. Check it on
+       its own scale first so a clean singular covariance (such as a field
+       vector's) is not degraded by an unnecessary eigensolver rebuild; only
+       when negative central-weight cancellation triggers a failure, re-check
+       against each row's pre-subtraction scale and repair within roundoff. */
     typename MeasurementVectorType::CovarianceMatrix innovation_root;
-    if (!predicted_innovation.allFinite() ||
-        (predicted_innovation_covariance.size() != 0 &&
-         !Detail::innovation_root(predicted_innovation_covariance,
-                                  innovation_root))) {
+    bool valid_innovation_covariance = true;
+    if (predicted_innovation_covariance.size() != 0) {
+      valid_innovation_covariance = Detail::covariance_root(
+          predicted_innovation_covariance, innovation_root);
+      if (!valid_innovation_covariance) {
+        if constexpr (Parameters::Sigma_WC0<StateVectorType> < real_t(0)) {
+          const auto ref_diag =
+              Detail::sigma_point_reference_diagonal<StateVectorType>(z_prime,
+                                                                      noise);
+          valid_innovation_covariance = Detail::covariance_root_with_scales(
+              predicted_innovation_covariance, innovation_root, &ref_diag,
+              &predicted_innovation_covariance);
+        }
+      }
+    }
+    if (!predicted_innovation.allFinite() || !valid_innovation_covariance) {
       return false;
     }
 
@@ -895,17 +1092,20 @@ class Core {
     typename StateVectorType::CovarianceMatrix updated_covariance = covariance;
     updated_covariance.noalias() -=
         kalman_gain * innovation_covariance * kalman_gain.transpose();
+    Detail::symmetrise(updated_covariance);
     /*
     Reject an indefinite posterior, allowing for roundoff in the update
-    against the prior's scale. A posterior that is semidefinite within
+    against each row's prior variance. A posterior that is semidefinite within
     that roundoff is stored as repaired, so that the next prediction can
     take its root.
     */
+    const typename StateVectorType::StateVectorDelta prior_diag =
+        covariance.diagonal();
     typename StateVectorType::CovarianceMatrix posterior_root;
     if (!updated_state.allFinite() ||
-        !Detail::covariance_root(updated_covariance, posterior_root,
-                                 covariance.cwiseAbs().maxCoeff(),
-                                 &updated_covariance)) {
+        !Detail::covariance_root_with_scales(updated_covariance, posterior_root,
+                                             &prior_diag,
+                                             &updated_covariance)) {
       return false;
     }
 
@@ -1172,16 +1372,24 @@ class SquareRootCore {
     prior_valid = false;
     innovation_valid = false;
 
+    if (!state.allFinite() || !root_covariance.allFinite()) {
+      return false;
+    }
     const real_t sigma_scale =
         std::sqrt(Parameters::ScaledDimension<StateVectorType>);
-    sigma_points =
-        state.calculate_sigma_point_distribution(root_covariance * sigma_scale);
+    const typename StateVectorType::CovarianceMatrix scaled_root =
+        root_covariance * sigma_scale;
+    if (!scaled_root.allFinite()) {
+      return false;
+    }
+    sigma_points = state.calculate_sigma_point_distribution(scaled_root);
 
     constexpr bool trace = !std::is_null_pointer_v<Cross>;
     [[maybe_unused]] std::conditional_t<
         trace, typename StateVectorType::SigmaPointDeltas, bool> prior_deltas;
     if constexpr (trace) {
-      prior_deltas = state.calculate_sigma_point_deltas(sigma_points);
+      prior_deltas = Detail::sigma_point_deltas_from_root(state, scaled_root,
+                                                          sigma_points);
     }
 
     /* Propagate the sigma points through the process model. */
@@ -1202,22 +1410,35 @@ class SquareRootCore {
       return false;
     }
 
+    [[maybe_unused]] std::conditional_t<
+        trace, typename StateVectorType::CovarianceMatrix, bool> candidate;
     if constexpr (trace) {
-      typename StateVectorType::CovarianceMatrix candidate;
       Detail::calculate_cross_correlation<StateVectorType>(
           candidate, prior_deltas, w_prime);
       if (!candidate.allFinite()) return false;
-      *cross = candidate;
+    }
+
+    /* Recalculate the sigma points using the a priori covariance before
+       committing the public prediction state and root covariance. */
+    const typename StateVectorType::CovarianceMatrix next_scaled_root =
+        predicted_root * sigma_scale;
+    if (!next_scaled_root.allFinite()) {
+      return false;
+    }
+    sigma_points =
+        predicted_state.calculate_sigma_point_distribution(next_scaled_root);
+    w_prime = Detail::sigma_point_deltas_from_root(
+        predicted_state, next_scaled_root, sigma_points);
+    if (!sigma_points.allFinite()) {
+      return false;
     }
 
     /* Commit the prediction only once it is known to be valid. */
+    if constexpr (trace) {
+      *cross = candidate;
+    }
     state = predicted_state;
     root_covariance = predicted_root;
-
-    /* Recalculate the sigma points using the a priori covariance. */
-    sigma_points =
-        state.calculate_sigma_point_distribution(root_covariance * sigma_scale);
-    w_prime = state.calculate_sigma_point_deltas(sigma_points);
     prior_valid = true;
     return true;
   }
@@ -1570,6 +1791,10 @@ class SquareRootParameterEstimationCore {
     prior_valid = false;
     innovation_valid = false;
 
+    if (!state.allFinite() || !root_covariance.allFinite() ||
+        !process_noise_root_covariance.allFinite()) {
+      return false;
+    }
     /*
     Recover a factor of S*S' + Q*Q' from the columns of S and Q.
     Updating only S's diagonal would also change the off-diagonal
@@ -1582,17 +1807,20 @@ class SquareRootParameterEstimationCore {
         process_noise_root_covariance.transpose();
     const typename StateVectorType::CovarianceMatrix predicted_root =
         Detail::lower_factor(vectors);
-    if (!predicted_root.allFinite() || !state.allFinite()) {
+    const typename StateVectorType::CovarianceMatrix scaled_root =
+        predicted_root *
+        std::sqrt(Parameters::ScaledDimension<StateVectorType>);
+    if (!predicted_root.allFinite() || !scaled_root.allFinite()) {
+      return false;
+    }
+
+    sigma_points = state.calculate_sigma_point_distribution(scaled_root);
+    w_prime =
+        Detail::sigma_point_deltas_from_root(state, scaled_root, sigma_points);
+    if (!sigma_points.allFinite()) {
       return false;
     }
     root_covariance = predicted_root;
-
-    sigma_points = state.calculate_sigma_point_distribution(
-        root_covariance *
-        std::sqrt(Parameters::ScaledDimension<StateVectorType>));
-
-    /* Calculate the sigma point deltas. */
-    w_prime = state.calculate_sigma_point_deltas(sigma_points);
     prior_valid = true;
     return true;
   }

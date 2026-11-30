@@ -1359,3 +1359,33 @@ TEST(EmptyMeasurementTest, SplitStepBetweenPopulatedMeasurements) {
           .norm(),
       real_t(1e-5));
 }
+
+TEST(DynamicMeasurementVectorTest,
+     CalculateInnovationWithMismatchedFieldsIsCompact) {
+  MyMeasurementVector pred, meas;
+  pred.set_field<StaticPressure>(real_t(10));
+  pred.set_field<Accelerometer>(UKF::Vector<3>(1, 2, 3));
+  pred.set_field<DynamicPressure>(real_t(20));
+
+  /* Omit the first field and reverse order of the remaining two. */
+  meas.set_field<DynamicPressure>(real_t(25));
+  meas.set_field<Accelerometer>(UKF::Vector<3>(2, 4, 6));
+
+  const MyMeasurementVector::InnovationVector innov =
+      pred.calculate_innovation(meas);
+  ASSERT_EQ(4, innov.size());
+  EXPECT_FALSE(innov.is_field_set<StaticPressure>());
+  EXPECT_TRUE(innov.is_field_set<Accelerometer>());
+  EXPECT_TRUE(innov.is_field_set<DynamicPressure>());
+  EXPECT_VECTOR_EQ(UKF::Vector<3>(1, 2, 3), innov.get_field<Accelerometer>());
+  EXPECT_NEAR(real_t(5), innov.get_field<DynamicPressure>(), real_t(1e-6));
+  /* Fields stay in pred's insertion order. */
+  EXPECT_NEAR(real_t(5), innov(3), real_t(1e-6));
+
+  /* Disjoint field sets yield an empty innovation. */
+  MyMeasurementVector disjoint;
+  disjoint.set_field<Gyroscope>(UKF::Vector<3>(1, 1, 1));
+  const MyMeasurementVector::InnovationVector empty =
+      pred.calculate_innovation(disjoint);
+  EXPECT_EQ(0, empty.size());
+}
