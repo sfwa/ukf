@@ -2,6 +2,7 @@
 #define UKF_SMOOTHER_H
 
 #include <Eigen/LU>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -28,10 +29,58 @@ struct SmoothingEstimate {
 
 namespace Detail {
 
+template <typename MatrixType>
+bool equilibrate_symmetric_covariance(
+    const MatrixType& covariance,
+    typename MatrixType::ColXpr::PlainObject& scale, MatrixType& scaled,
+    typename MatrixType::Scalar& tolerance) {
+  using Scalar = typename MatrixType::Scalar;
+  using Index = typename MatrixType::Index;
+  const Index n = covariance.rows();
+  if (!covariance.allFinite()) {
+    return false;
+  }
+  scale.resize(n);
+  for (Index i = 0; i < n; ++i) {
+    if (covariance(i, i) < Scalar(0)) {
+      return false;
+    }
+    if (covariance(i, i) > Scalar(0)) {
+      scale(i) = Scalar(1) / std::sqrt(covariance(i, i));
+    } else {
+      Scalar row_max = Scalar(0);
+      for (Index j = 0; j < n; ++j) {
+        row_max = std::max(row_max, std::abs(covariance(i, j)));
+        row_max = std::max(row_max, std::abs(covariance(j, i)));
+      }
+      scale(i) =
+          row_max > Scalar(0) ? Scalar(1) / std::sqrt(row_max) : Scalar(1);
+    }
+  }
+  scaled = scale.asDiagonal() * covariance * scale.asDiagonal();
+  if (!scaled.allFinite()) {
+    return false;
+  }
+  tolerance = Scalar(16) * std::numeric_limits<Scalar>::epsilon() * Scalar(n) *
+              scaled.cwiseAbs().maxCoeff();
+  for (Index j = 0; j < n; ++j) {
+    for (Index i = j + 1; i < n; ++i) {
+      if (std::abs(scaled(i, j) - scaled(j, i)) > tolerance) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 template <typename State>
 bool valid_smoothing_estimate(const SmoothingEstimate<State>& estimate) {
+  typename State::CovarianceMatrix::ColXpr::PlainObject scale;
+  typename State::CovarianceMatrix scaled;
+  real_t tolerance;
   if (!estimate.state.allFinite() ||
-      !estimate.covariance.isApprox(estimate.covariance.transpose())) {
+      !equilibrate_symmetric_covariance(estimate.covariance, scale, scaled,
+                                        tolerance)) {
     return false;
   }
   typename State::CovarianceMatrix root;
@@ -48,21 +97,15 @@ pivot through rounding.
 template <typename MatrixType>
 bool smoothing_gain(const MatrixType& predicted, const MatrixType& cross,
                     MatrixType& gain) {
-  if (!cross.allFinite() || !predicted.allFinite() ||
-      !predicted.isApprox(predicted.transpose())) {
+  typename MatrixType::ColXpr::PlainObject scale;
+  MatrixType correlation;
+  real_t tolerance;
+  if (!cross.allFinite() || !equilibrate_symmetric_covariance(
+                                predicted, scale, correlation, tolerance)) {
     return false;
   }
-  const auto scale = predicted.diagonal()
-                         .unaryExpr([](real_t v) {
-                           return v > 0 ? real_t(1) / std::sqrt(v) : real_t(1);
-                         })
-                         .eval();
-  const MatrixType correlation =
-      scale.asDiagonal() * predicted * scale.asDiagonal();
   const MatrixType right = scale.asDiagonal() * cross.transpose();
-  if (!correlation.allFinite() || !right.allFinite()) return false;
-  const real_t tolerance = real_t(16) * std::numeric_limits<real_t>::epsilon() *
-                           predicted.rows() * correlation.cwiseAbs().maxCoeff();
+  if (!right.allFinite()) return false;
   const Eigen::LLT<MatrixType> llt(correlation);
   if (llt.info() == Eigen::Success &&
       llt.matrixLLT().diagonal().minCoeff() > std::sqrt(tolerance)) {
@@ -121,11 +164,12 @@ bool smooth_with_gain(const SmoothingEstimate<State>& filtered,
   result.covariance =
       ((result.covariance + result.covariance.transpose()) * real_t(0.5))
           .eval();
+  const typename State::StateVectorDelta ref_diag =
+      transported_reference_diagonal<State>(filtered.covariance, delta);
   typename State::CovarianceMatrix root;
-  if (!result.state.allFinite() ||
-      !covariance_root(result.covariance, root,
-                       filtered.covariance.cwiseAbs().maxCoeff(),
-                       &result.covariance)) {
+  if (!result.state.allFinite() || !ref_diag.allFinite() ||
+      !covariance_root_with_scales(result.covariance, root, &ref_diag,
+                                   &result.covariance)) {
     return false;
   }
   output = result;

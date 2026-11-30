@@ -5,6 +5,7 @@
 #include <Eigen/Eigenvalues>
 #include <Eigen/Householder>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace UKF {
@@ -58,13 +59,16 @@ auto lower_factor(const Eigen::MatrixBase<Derived>& vectors) {
 /*
 Compute a lower triangular factor of a positive semidefinite covariance.
 Keep LLT for the usual positive definite case. For a singular covariance,
-clip only roundoff-sized negative eigenvalues and triangularize its spectral
-factor. Fixed-size state matrices keep all Eigen storage on the stack.
-The optional reference scale accounts for cancellation in covariance updates.
+equilibrate positive rows by their own scale (or a per-row prior diagonal
+when accounting for cancellation in covariance updates), clip only
+roundoff-sized negative eigenvalues in those unit-variance coordinates, and
+triangularize the rescaled spectral factor. Fixed-size state matrices keep all
+Eigen storage on the stack.
 
-Return false, leaving root unchanged, if the covariance is not finite or is
-indefinite beyond roundoff. The library reports failures through return
-values and never throws, so it can be built with exceptions disabled.
+Return false, leaving root unchanged, if the covariance is not finite, has a
+negative variance without a positive reference diagonal, or is indefinite
+beyond roundoff. The library reports failures through return values and never
+throws, so it can be built with exceptions disabled.
 
 A covariance which is about to be stored should be given as
 repaired_covariance as well: if it is semidefinite only within roundoff, it
@@ -74,35 +78,123 @@ step judges them against the covariance's own, possibly much smaller,
 scale, and would fail. A positive definite covariance is left exactly as it
 is.
 */
-template <typename MatrixType>
-bool covariance_root(const MatrixType& covariance, MatrixType& root,
-                     typename MatrixType::Scalar reference_scale = 0,
-                     MatrixType* repaired_covariance = nullptr) {
+template <typename MatrixType, typename ScaleVector>
+bool covariance_root_with_scales(
+    const MatrixType& covariance, MatrixType& root,
+    const ScaleVector* reference_diagonal = nullptr,
+    MatrixType* repaired_covariance = nullptr) {
   using Scalar = typename MatrixType::Scalar;
+  using Index = typename MatrixType::Index;
   if (!covariance.allFinite()) {
     return false;
   }
+  const Index n = covariance.rows();
+  if (n == 0) {
+    root.resize(0, 0);
+    if (repaired_covariance) {
+      repaired_covariance->resize(0, 0);
+    }
+    return true;
+  }
   const Eigen::LLT<MatrixType> llt(covariance);
   if (llt.info() == Eigen::Success) {
-    root = llt.matrixL();
+    const MatrixType factor = llt.matrixL();
+    if (!factor.allFinite()) {
+      return false;
+    }
+    root = factor;
     return true;
   }
 
+  const Scalar max_abs = covariance.cwiseAbs().maxCoeff();
+  if (max_abs == Scalar(0)) {
+    root.setZero(n, n);
+    if (repaired_covariance) {
+      repaired_covariance->setZero(n, n);
+    }
+    return true;
+  }
+
+  using DiagVector = typename MatrixType::ColXpr::PlainObject;
+  DiagVector scale(n);
+  DiagVector inv_scale(n);
+  for (Index i = 0; i < n; ++i) {
+    const Scalar ref_i = reference_diagonal
+                             ? std::max((*reference_diagonal)(i), Scalar(0))
+                             : Scalar(0);
+    const Scalar diag = covariance(i, i);
+    const Scalar var = std::max(diag, ref_i);
+    if (var > Scalar(0)) {
+      scale(i) = std::sqrt(var);
+      inv_scale(i) = Scalar(1) / scale(i);
+    } else if (diag < Scalar(0)) {
+      /* Without a positive prior variance on this row, a negative diagonal
+         cannot be cancellation roundoff from a positive variance. */
+      return false;
+    } else {
+      /* A zero diagonal with no positive reference must have zero off-diagonal
+         couplings in a PSD matrix. Scaling by sqrt(row_max) makes the negative
+         eigenvalue of [[0, c], [c, d]] linear in |c|/d, independent of any
+         unrelated large-scale rows. */
+      Scalar row_max = Scalar(0);
+      for (Index j = 0; j < n; ++j) {
+        row_max = std::max(row_max, std::abs(covariance(i, j)));
+        row_max = std::max(row_max, std::abs(covariance(j, i)));
+      }
+      if (row_max > Scalar(0)) {
+        scale(i) = std::sqrt(row_max);
+        inv_scale(i) = Scalar(1) / scale(i);
+      } else {
+        scale(i) = Scalar(1);
+        inv_scale(i) = Scalar(1);
+      }
+    }
+  }
+
+  /* Plain loops avoid unrolled Eigen diagonal-product codegen on embedded
+     targets while keeping all storage on the stack. */
+  MatrixType scaled(n, n);
+  for (Index j = 0; j < n; ++j) {
+    for (Index i = 0; i < n; ++i) {
+      scaled(i, j) = inv_scale(i) * covariance(i, j) * inv_scale(j);
+    }
+  }
+  if (!scaled.allFinite()) {
+    return false;
+  }
+  /* Every valid PSD entry is bounded by 1 in these coordinates, and a full
+     cancellation against reference_diagonal leaves roundoff of O(eps) here. */
   const Scalar tolerance =
-      Scalar(16) * std::numeric_limits<Scalar>::epsilon() *
-      Scalar(covariance.rows()) *
-      std::max(reference_scale, covariance.cwiseAbs().maxCoeff());
-  const Eigen::SelfAdjointEigenSolver<MatrixType> eig(covariance);
+      Scalar(16) * std::numeric_limits<Scalar>::epsilon() * Scalar(n);
+  const Eigen::SelfAdjointEigenSolver<MatrixType> eig(scaled);
   if (eig.info() != Eigen::Success ||
       eig.eigenvalues().minCoeff() < -tolerance) {
     return false;
   }
-  const MatrixType factor =
-      eig.eigenvectors() *
-      eig.eigenvalues().cwiseMax(Scalar(0)).cwiseSqrt().asDiagonal();
-  const MatrixType triangular = lower_factor(factor.transpose());
+  MatrixType factor(n, n);
+  const auto& eigenvectors = eig.eigenvectors();
+  const auto& eigenvalues = eig.eigenvalues();
+  for (Index j = 0; j < n; ++j) {
+    const Scalar root_val =
+        eigenvalues(j) > Scalar(0) ? std::sqrt(eigenvalues(j)) : Scalar(0);
+    for (Index i = 0; i < n; ++i) {
+      factor(i, j) = scale(i) * eigenvectors(i, j) * root_val;
+    }
+  }
+  MatrixType triangular = lower_factor(factor.transpose());
   if (!triangular.allFinite()) {
     return false;
+  }
+  for (Index i = 0; i < n; ++i) {
+    const Scalar ref_i = reference_diagonal
+                             ? std::max((*reference_diagonal)(i), Scalar(0))
+                             : Scalar(0);
+    if (covariance(i, i) == Scalar(0) && ref_i == Scalar(0)) {
+      /* A zero variance in a PSD matrix means an exactly zero row. The
+         eigensolver can leave roundoff here, which row-relative whitening
+         would mistake for an observable pivot. */
+      triangular.row(i).setZero();
+    }
   }
   root = triangular;
   if (repaired_covariance) {
@@ -111,6 +203,22 @@ bool covariance_root(const MatrixType& covariance, MatrixType& root,
     *repaired_covariance = triangular.lazyProduct(triangular.transpose());
   }
   return true;
+}
+
+template <typename MatrixType>
+bool covariance_root(const MatrixType& covariance, MatrixType& root,
+                     typename MatrixType::Scalar reference_scale = 0,
+                     MatrixType* repaired_covariance = nullptr) {
+  using DiagVector = typename MatrixType::ColXpr::PlainObject;
+  if (reference_scale > typename MatrixType::Scalar(0)) {
+    const DiagVector ref =
+        DiagVector::Constant(covariance.rows(), reference_scale);
+    return covariance_root_with_scales(covariance, root, &ref,
+                                       repaired_covariance);
+  }
+  return covariance_root_with_scales(covariance, root,
+                                     static_cast<const DiagVector*>(nullptr),
+                                     repaired_covariance);
 }
 
 }  // namespace Detail

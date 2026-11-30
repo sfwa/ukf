@@ -1248,3 +1248,18 @@ TEST(FixedMeasurementVectorTest, FieldVectorRotationIsScaleInvariant) {
   EXPECT_VECTOR_EQ(UKF::Vector<3>(0, 0, 2),
                    z_pred.calculate_innovation(z).get_field<Magnetometer>());
 }
+
+TEST(FixedMeasurementVectorTest, ZeroFieldVectorJacobianIsScaleInvariant) {
+  const real_t scale = real_t(5e-5);
+  const UKF::Vector<3> unit_pred(0, 0, real_t(1));
+  const UKF::Vector<3> zero = UKF::Vector<3>::Zero();
+  const UKF::Matrix<3, 3> j_unit =
+      UKF::Detail::calculate_rotation_vector_jacobian<MyMeasurementVector>(
+          zero, unit_pred);
+  const UKF::Matrix<3, 3> j_tesla =
+      UKF::Detail::calculate_rotation_vector_jacobian<MyMeasurementVector>(
+          zero, scale * unit_pred);
+  const real_t tol =
+      real_t(16) * std::numeric_limits<real_t>::epsilon() * j_unit.norm();
+  EXPECT_LT((scale * j_tesla - j_unit).norm(), tol);
+}

@@ -181,18 +181,23 @@ inline Matrix<3, 3> rotation_vector_jacobian_of(const Vector<3>& v2,
 The rotation vector does not change when either field vector is scaled,
 so its Jacobian at v2 is the Jacobian at the unit vectors divided by
 |v2|: the scale of the field noise carries through to the rotation. The
-unit vectors keep the tolerances above relative. A zero vector, which
-has no direction, is passed through as it is.
+unit vectors keep the tolerances above relative. When v2 is zero, normalising
+v1 and dividing by |v1| keeps the resulting noise covariance invariant to the
+field's units. When v1 is zero, it is passed through as it is.
 */
 template <typename T>
 inline Matrix<3, 3> calculate_rotation_vector_jacobian(const Vector<3>& v2,
                                                        const Vector<3>& v1) {
   Vector<3> u1, u2;
-  const real_t length = unit_direction(v2, u2);
-  if (unit_direction(v1, u1) == real_t(0) || length == real_t(0)) {
+  const real_t v1_length = unit_direction(v1, u1);
+  if (v1_length == real_t(0)) {
     return rotation_vector_jacobian_of<T>(v2, v1);
   }
-  return rotation_vector_jacobian_of<T>(u2, u1) / length;
+  const real_t v2_length = unit_direction(v2, u2);
+  if (v2_length == real_t(0)) {
+    return rotation_vector_jacobian_of<T>(v2, u1) / v1_length;
+  }
+  return rotation_vector_jacobian_of<T>(u2, u1) / v2_length;
 }
 
 /*
@@ -297,32 +302,15 @@ class MeasurementStateHelper {
   StateVector. The field vector mean is found by first calculating the
   set of rotation vectors which transforms the central sigma point into
   the set of sigma points. Then, calculate the mean of these rotations
-  and apply it to the central sigma point. A quaternion's mean is the
-  renormalised barycentric mean, with each point taken in the
-  hemisphere of the central one, as for a quaternion state.
+  and apply it to the central sigma point. A quaternion's mean is computed
+  in the tangent chart around the central sigma point, as for a quaternion
+  state.
   */
   template <typename T, typename Derived>
   static Vector<Detail::StateVectorDimension<T>> sigma_point_mean(
       const Eigen::MatrixBase<Derived>& sigma) {
     if constexpr (std::is_same<T, Quaternion>::value) {
-      Array<1, S::num_sigma() - 1> signs;
-      for (std::size_t i = 0; i < S::num_sigma() - 1; i++) {
-        signs(i) = sigma.col(i + 1).dot(sigma.col(0)) < real_t(0) ? real_t(-1)
-                                                                  : real_t(1);
-      }
-      const Vector<4> temp =
-          sigma.col(0) + Parameters::Sigma_WMI<S> *
-                             ((sigma.template rightCols<S::num_sigma() - 1>()
-                                   .array()
-                                   .rowwise() *
-                               signs)
-                                  .matrix()
-                                  .colwise() -
-                              sigma.col(0))
-                                 .rowwise()
-                                 .sum();
-      const Quaternion temp_q = Quaternion(temp).normalized();
-      return Vector<4>(temp_q.x(), temp_q.y(), temp_q.z(), temp_q.w());
+      return Detail::quaternion_sigma_mean<M>(sigma, Parameters::Sigma_WMI<S>);
     } else if constexpr (std::is_same<T, FieldVector>::value) {
       Vector<3> temp = Vector<3>::Zero();
 
@@ -1114,12 +1102,18 @@ class DynamicMeasurementVector
 
   /*
   Return the innovation using the supplied measurement vector. Its fields
-  are in the order in which they were set, as the uncertainty is.
+  are in the order in which they were set, as the uncertainty is. When the
+  two vectors hold different subsets of fields, only the shared fields are
+  packed into the result.
   */
   InnovationVector calculate_innovation(
       const DynamicMeasurementVector& z) const {
-    InnovationVector temp(covariance_size());
-    (calculate_field_innovation<Fields>(z, temp), ...);
+    const bool mismatched = (field_offsets != z.field_offsets);
+    InnovationVector temp(mismatched
+                              ? shared_covariance_offset(
+                                    static_cast<std::size_t>(Base::size()), z)
+                              : covariance_size());
+    (calculate_field_innovation<Fields>(z, temp, mismatched), ...);
     return temp;
   }
 
@@ -1320,17 +1314,38 @@ class DynamicMeasurementVector
     calculate_field_mean<S, T2, Tail...>(Z, mean);
   }
 
+  /*
+  Covariance offset among fields set in both *this and z that precede limit
+  in *this's storage order.
+  */
+  std::size_t shared_covariance_offset(
+      std::size_t limit, const DynamicMeasurementVector& z) const {
+    std::size_t result = 0;
+    ((result +=
+      (std::get<Detail::get_field_order<0, Fields...>(Fields::key)>(
+           field_offsets) < limit &&
+       std::get<Detail::get_field_order<0, Fields...>(Fields::key)>(
+           z.field_offsets) != std::numeric_limits<std::size_t>::max())
+          ? Detail::CovarianceDimension<typename Fields::type>
+          : std::size_t(0)),
+     ...);
+    return result;
+  }
+
   /* These functions build the innovation from all populated fields. */
   template <typename T>
   void calculate_field_innovation(const DynamicMeasurementVector& z,
-                                  InnovationVector& innovation) const {
+                                  InnovationVector& innovation,
+                                  bool mismatched) const {
     constexpr std::size_t order = Detail::get_field_order<0, Fields...>(T::key);
     const std::size_t offset = std::get<order>(field_offsets);
     /* A field contributes only when both vectors hold it. */
     if (offset != std::numeric_limits<std::size_t>::max() &&
         std::get<order>(z.field_offsets) !=
             std::numeric_limits<std::size_t>::max()) {
-      const std::size_t innovation_offset = covariance_offset(offset);
+      const std::size_t innovation_offset =
+          mismatched ? shared_covariance_offset(offset, z)
+                     : covariance_offset(offset);
       std::get<order>(innovation.field_offsets) = innovation_offset;
       Detail::assign_field(
           innovation

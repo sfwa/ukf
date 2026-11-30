@@ -423,7 +423,8 @@ inline Quaternion rotation_vector_to_quaternion(const Vector<3>& r) {
 Convert an error quaternion into a rotation vector, using equation 45
 from the Kraft paper. The shorter of the two rotations is taken,
 whichever sign the quaternion has; Gibbs vectors (MRP_A = 0) do not
-depend on the sign.
+depend on the sign. Scaling by the quaternion norm keeps the mapping
+invariant to non-unit quaternions for any MRP_A and propagates NaN.
 */
 template <typename T>
 inline Vector<3> quaternion_to_rotation_vector(Quaternion d_q) {
@@ -441,11 +442,63 @@ inline Vector<3> quaternion_to_rotation_vector(Quaternion d_q) {
   if (negate) {
     d_q.coeffs() = -d_q.coeffs();
   }
-  return UKF::Parameters::MRP_F<T> * d_q.vec() /
-         (std::abs(UKF::Parameters::MRP_A<T> + d_q.w()) >
-                  std::numeric_limits<real_t>::epsilon()
-              ? UKF::Parameters::MRP_A<T> + d_q.w()
-              : std::numeric_limits<real_t>::epsilon());
+  const real_t eps = std::numeric_limits<real_t>::epsilon();
+  if constexpr (UKF::Parameters::MRP_A<T> != real_t(0)) {
+    const real_t norm = d_q.norm();
+    const real_t denominator = UKF::Parameters::MRP_A<T> * norm + d_q.w();
+    const real_t minimum = eps * (norm > real_t(0) ? norm : real_t(1));
+    return UKF::Parameters::MRP_F<T> * d_q.vec() /
+           (!(std::abs(denominator) <= minimum) ? denominator : minimum);
+  } else {
+    const real_t norm_sq = d_q.squaredNorm();
+    if (!(d_q.w() * d_q.w() <= eps * eps * norm_sq)) {
+      return UKF::Parameters::MRP_F<T> * d_q.vec() / d_q.w();
+    }
+    const real_t norm = std::sqrt(norm_sq);
+    const real_t minimum = eps * (norm > real_t(0) ? norm : real_t(1));
+    return UKF::Parameters::MRP_F<T> * d_q.vec() / minimum;
+  }
+}
+
+/*
+Compute the mean of quaternion sigma points in the tangent chart around the
+central sigma point. Unlike an ambient Euclidean barycentric average, which
+can cancel or invert when the central unscented-transform weight is negative,
+a tangent-space mean preserves symmetric sigma distributions for any weight
+and any spread within one chart.
+*/
+template <typename T, typename Derived>
+inline Vector<4> quaternion_sigma_mean(const Eigen::MatrixBase<Derived>& sigma,
+                                       real_t outer_weight) {
+  const Vector<4> center_vec = sigma.col(0);
+  const real_t center_norm = center_vec.norm();
+  if (!(center_norm > real_t(0)) || !std::isfinite(center_norm)) {
+    return Vector<4>::Constant(std::numeric_limits<real_t>::quiet_NaN());
+  }
+  const Quaternion center(center_vec / center_norm);
+  const Quaternion center_conjugate = center.conjugate();
+  Vector<3> sum = Vector<3>::Zero();
+  for (typename Derived::Index i = 1; i < sigma.cols(); ++i) {
+    const Vector<4> point_vec = sigma.col(i);
+    const real_t point_sq = point_vec.squaredNorm();
+    if (!(point_sq > real_t(0)) || !std::isfinite(point_sq)) {
+      const real_t max_abs = point_vec.cwiseAbs().maxCoeff();
+      if (!(max_abs > real_t(0)) || !std::isfinite(max_abs)) {
+        return Vector<4>::Constant(std::numeric_limits<real_t>::quiet_NaN());
+      }
+      sum += quaternion_to_rotation_vector<T>(Quaternion(point_vec / max_abs) *
+                                              center_conjugate);
+      continue;
+    }
+    /* quaternion_to_rotation_vector is invariant to positive scaling, so
+       normalising every outer sigma point is unnecessary on the hot path. */
+    sum += quaternion_to_rotation_vector<T>(Quaternion(point_vec) *
+                                            center_conjugate);
+  }
+  const Quaternion mean =
+      (rotation_vector_to_quaternion<T>(outer_weight * sum) * center)
+          .normalized();
+  return Vector<4>(mean.x(), mean.y(), mean.z(), mean.w());
 }
 
 /*
@@ -773,35 +826,19 @@ class StateVector : public StateVectorBaseType<typename Fields::type...> {
   WMI*sum(Xi) cancels catastrophically (in single precision with alpha^2 =
   1e-6, a component of 100 can be off by more than 10).
 
-  For a quaternion, the mean is the barycentric mean with renormalisation.
-  This is not an ad-hoc renormalisation of an appoximation; see the paper
-  mentioned above for details. q and -q are the same rotation, and a
-  process model may return either (one which keeps w >= 0 flips a sigma
-  point that crosses 180 degrees). Each sigma point is taken in the
-  hemisphere of the central one before averaging, so the mean depends only
-  on the rotations.
+  For a quaternion, the mean is computed in the tangent chart around the
+  central sigma point using the same signed offset weights as Euclidean
+  fields and angles. q and -q are the same rotation, and a process model
+  may return either (one which keeps w >= 0 flips a sigma point that
+  crosses 180 degrees); quaternion_to_rotation_vector selects the shorter
+  rotation so the mean depends only on the rotations.
   */
   template <typename T, typename Derived>
   static Vector<Detail::StateVectorDimension<T>> sigma_point_mean(
       const Eigen::MatrixBase<Derived>& sigma) {
     if constexpr (std::is_same<T, Quaternion>::value) {
-      Array<1, num_sigma() - 1> signs;
-      for (std::size_t i = 0; i < num_sigma() - 1; i++) {
-        signs(i) = sigma.col(i + 1).dot(sigma.col(0)) < real_t(0) ? real_t(-1)
-                                                                  : real_t(1);
-      }
-      const Vector<4> temp =
-          sigma.col(0) +
-          Parameters::Sigma_WMI<StateVector> *
-              ((sigma.template rightCols<num_sigma() - 1>().array().rowwise() *
-                signs)
-                   .matrix()
-                   .colwise() -
-               sigma.col(0))
-                  .rowwise()
-                  .sum();
-      const Quaternion temp_q = Quaternion(temp).normalized();
-      return Vector<4>(temp_q.x(), temp_q.y(), temp_q.z(), temp_q.w());
+      return Detail::quaternion_sigma_mean<StateVector>(
+          sigma, Parameters::Sigma_WMI<StateVector>);
     } else if constexpr (std::is_same_v<T, Angle>) {
       return Detail::angle_sigma_mean(sigma,
                                       Parameters::Sigma_WMI<StateVector>);
@@ -1001,6 +1038,94 @@ struct AttitudeReset<StateVector<Fields...>> {
       const Vector<3> rotation = delta.template segment<3>(offset);
       if ((rotation.array() != real_t(0)).any()) {
         visit(offset, quaternion_reset_jacobian<State>(rotation));
+      }
+    }
+  }
+};
+
+/*
+Compute the per-row diagonal of a reference covariance after transporting
+its attitude blocks by delta, for cancellation-aware covariance checks.
+*/
+template <typename State>
+typename State::StateVectorDelta transported_reference_diagonal(
+    const typename State::CovarianceMatrix& reference,
+    [[maybe_unused]] const typename State::StateVectorDelta& delta) {
+  typename State::StateVectorDelta diag = reference.diagonal();
+  if constexpr (AttitudeReset<State>::has_quaternion) {
+    AttitudeReset<State>::for_each(
+        delta, [&](std::size_t offset, const Matrix<3, 3>& reset) {
+          const auto idx =
+              static_cast<typename State::CovarianceMatrix::Index>(offset);
+          const Matrix<3, 3> block = reference.template block<3, 3>(idx, idx);
+          diag.template segment<3>(idx) =
+              (reset * block * reset.transpose()).diagonal();
+        });
+  }
+  return diag;
+}
+
+/*
+Build tangent-space sigma-point deltas directly from the scaled covariance
+root used by StateVector::calculate_sigma_point_distribution. Euclidean fields
+avoid (x + s) - x cancellation on large state values, while periodic fields
+preserve the wrapped tangent deltas of the generated sigma points (Angle
+offsets exceeding pi and Quaternion MRP offsets exceeding a half-turn when
+MRP_A > 0).
+*/
+template <typename State>
+struct RootSigmaDeltas {
+  static constexpr bool direct = false;
+};
+
+template <typename... Fields>
+struct RootSigmaDeltas<StateVector<Fields...>> {
+  using State = StateVector<Fields...>;
+  static constexpr bool direct = true;
+
+  static typename State::SigmaPointDeltas from_root(
+      const typename State::CovarianceMatrix& scaled_root) {
+    constexpr std::size_t n = State::covariance_size();
+    typename State::SigmaPointDeltas deltas;
+    deltas.col(0).setZero();
+    deltas.template middleCols<n>(1) = scaled_root;
+    deltas.template rightCols<n>() = -scaled_root;
+    (wrap_field<Fields>(deltas), ...);
+    return deltas;
+  }
+
+ private:
+  using Deltas = typename State::SigmaPointDeltas;
+
+  template <typename FieldType>
+  static void wrap_field([[maybe_unused]] Deltas& deltas) {
+    using T = typename FieldType::type;
+    if constexpr (std::is_same_v<T, Angle>) {
+      using Index = typename State::SigmaPointDeltas::Index;
+      constexpr Index offset = static_cast<Index>(
+          get_field_covariance_offset<0, Fields...>(FieldType::key));
+      for (Index c = 1; c < deltas.cols(); ++c) {
+        deltas(offset, c) = wrap_angle(deltas(offset, c));
+      }
+    } else if constexpr (std::is_same_v<T, Quaternion> &&
+                         Parameters::MRP_A<State> > real_t(0)) {
+      using Index = typename State::SigmaPointDeltas::Index;
+      constexpr Index offset = static_cast<Index>(
+          get_field_covariance_offset<0, Fields...>(FieldType::key));
+      constexpr real_t half_turn =
+          Parameters::MRP_F<State> / Parameters::MRP_A<State>;
+      constexpr real_t half_turn_sq = half_turn * half_turn;
+      constexpr Index n = static_cast<Index>(State::covariance_size());
+      for (Index c = 0; c < n; ++c) {
+        const Vector<3> r = deltas.template block<3, 1>(offset, c + 1);
+        const real_t x_2 = r.squaredNorm();
+        if (!(x_2 < half_turn_sq)) {
+          const Quaternion d_q = rotation_vector_to_quaternion<State>(r);
+          deltas.template block<3, 1>(offset, c + 1) =
+              quaternion_to_rotation_vector<State>(d_q);
+          deltas.template block<3, 1>(offset, c + n + 1) =
+              quaternion_to_rotation_vector<State>(d_q.conjugate());
+        }
       }
     }
   }

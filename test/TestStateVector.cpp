@@ -557,3 +557,93 @@ TEST(StateVectorTest, QuaternionMeanIsSignInvariant) {
 TEST(StateVectorTest, QuaternionMeanIsSignInvariantWithMrp) {
   check_quaternion_sign_invariance<SignTestMrpState, 211>();
 }
+
+/*
+When Sigma_WM0 is negative (small alpha) and attitude uncertainty is large
+(as at startup in examples/ahrs), an ambient Euclidean barycentric mean
+cancels to zero or flips sign. The tangent-space mean keeps the right sign
+and stays finite and unit-length across the critical variance threshold.
+*/
+using NegWeightAttitudeState =
+    UKF::StateVector<UKF::Field<260, UKF::Quaternion>,
+                     UKF::Field<261, UKF::Vector<3>>>;
+
+namespace UKF {
+namespace Parameters {
+template <>
+constexpr real_t AlphaSquared<NegWeightAttitudeState> = real_t(1e-2);
+template <>
+constexpr real_t Beta<NegWeightAttitudeState> = real_t(2);
+template <>
+constexpr real_t Kappa<NegWeightAttitudeState> = real_t(0);
+}  // namespace Parameters
+}  // namespace UKF
+
+TEST(StateVectorTest, QuaternionMeanDoesNotInvertWithNegativeCentralWeight) {
+  ASSERT_LT(UKF::Parameters::Sigma_WM0<NegWeightAttitudeState>, real_t(0));
+  NegWeightAttitudeState state;
+  state.set_field<260>(UKF::Quaternion::Identity());
+  state.set_field<261>(UKF::Vector<3>(0, 0, real_t(1)));
+
+  /* Match examples/ahrs startup attitude spread (diag 1, 1, 3.2 -> tr(P) > 12)
+     and also test the critical isotropic spread where barycentric sum -> 0. */
+  const real_t scales[] = {real_t(1.6), real_t(1.65), real_t(1.67082),
+                           real_t(2.0)};
+  for (real_t sigma : scales) {
+    NegWeightAttitudeState::CovarianceMatrix root =
+        NegWeightAttitudeState::CovarianceMatrix::Identity() * real_t(0.1);
+    root.diagonal().head<3>().setConstant(sigma);
+    const real_t sigma_scale =
+        std::sqrt(UKF::Parameters::ScaledDimension<NegWeightAttitudeState>);
+    NegWeightAttitudeState::SigmaPointDistribution points =
+        state.calculate_sigma_point_distribution(root * sigma_scale);
+
+    /* Apply a small rotation to every sigma point and check the mean follows
+       it without sign inversion or blow-up. */
+    const UKF::Quaternion step(
+        Eigen::AngleAxis<real_t>(real_t(-0.01), UKF::Vector<3>::UnitZ()));
+    for (int i = 0; i < points.cols(); ++i) {
+      const UKF::Quaternion q =
+          (step * UKF::Quaternion(points.block<4, 1>(0, i))).normalized();
+      points.block<4, 1>(0, i) << q.vec(), q.w();
+    }
+    const NegWeightAttitudeState mean =
+        NegWeightAttitudeState::calculate_sigma_point_mean(points);
+    const UKF::Quaternion mean_q = mean.get_field<260>();
+    ASSERT_TRUE(mean_q.coeffs().allFinite());
+    EXPECT_NEAR(real_t(1), mean_q.norm(), precision_tolerance(1e-12, 1e-5));
+    const UKF::Vector<3> rot =
+        UKF::Detail::quaternion_to_rotation_vector<NegWeightAttitudeState>(
+            mean_q);
+    EXPECT_NEAR(real_t(-0.01), rot.z(), precision_tolerance(1e-6, 1e-4));
+    EXPECT_LT(rot.head<2>().norm(), precision_tolerance(1e-6, 1e-4));
+  }
+
+  /* A zero or non-finite quaternion sigma point must propagate NaN. */
+  NegWeightAttitudeState::SigmaPointDistribution bad =
+      NegWeightAttitudeState::SigmaPointDistribution::Zero();
+  bad(3, 0) = real_t(1);
+  const NegWeightAttitudeState bad_mean =
+      NegWeightAttitudeState::calculate_sigma_point_mean(bad);
+  EXPECT_FALSE(bad_mean.get_field<260>().coeffs().allFinite());
+}
+
+TEST(StateVectorTest, QuaternionToRotationVectorIsNormInvariantWithMrp) {
+  const UKF::Quaternion unit(Eigen::AngleAxis<real_t>(
+      real_t(0.7), UKF::Vector<3>(1, -2, 0.5).normalized()));
+  const UKF::Quaternion scaled(unit.coeffs() * real_t(1.5));
+  const UKF::Vector<3> r_unit =
+      UKF::Detail::quaternion_to_rotation_vector<SignTestMrpState>(unit);
+  const UKF::Vector<3> r_scaled =
+      UKF::Detail::quaternion_to_rotation_vector<SignTestMrpState>(scaled);
+  EXPECT_LT((r_scaled - r_unit).norm(),
+            real_t(8) * std::numeric_limits<real_t>::epsilon() * r_unit.norm());
+
+  const UKF::Quaternion nan_w(std::numeric_limits<real_t>::quiet_NaN(),
+                              real_t(0.1), real_t(0.2), real_t(0.3));
+  EXPECT_FALSE(UKF::Detail::quaternion_to_rotation_vector<SignTestState>(nan_w)
+                   .allFinite());
+  EXPECT_FALSE(
+      UKF::Detail::quaternion_to_rotation_vector<SignTestMrpState>(nan_w)
+          .allFinite());
+}

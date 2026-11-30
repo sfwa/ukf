@@ -87,3 +87,57 @@ TEST(MeasurementStepTest, IndependentAtSameTime) {
   check_measurements<Root>();
   check_measurements<Parameter>();
 }
+
+/*
+Recomputing w_prime as X - x on a state whose magnitude is much larger than
+its sigma-point spread inflates w_prime relative to the stored covariance,
+which violates Cauchy-Schwarz and makes measurement_step() fail even on a
+trivial 1D linear observation z = x.
+*/
+using LargeScaleState = UKF::StateVector<UKF::Field<412, real_t>>;
+using LargeScaleObs = UKF::FixedMeasurementVector<UKF::Field<413, real_t>>;
+
+namespace UKF {
+namespace Parameters {
+template <>
+constexpr real_t AlphaSquared<LargeScaleState> = real_t(1e-2);
+}  // namespace Parameters
+
+template <>
+template <>
+real_t LargeScaleObs::expected_measurement<LargeScaleState, 413>(
+    const LargeScaleState& state) {
+  return state(0);
+}
+}  // namespace UKF
+
+TEST(MeasurementStepTest, LargeStateScalePreservesCauchySchwarz) {
+  const real_t state_value =
+      sizeof(real_t) == sizeof(float) ? real_t(10000) : real_t(1e12);
+  const real_t sigma =
+      sizeof(real_t) == sizeof(float) ? real_t(0.0075) : real_t(0.0004);
+  for (real_t noise_std : {real_t(0), real_t(0.5) * sigma}) {
+    UKF::Core<LargeScaleState, LargeScaleObs> standard;
+    standard.state << state_value;
+    standard.covariance << sigma * sigma;
+    standard.process_noise_covariance.setZero();
+    standard.measurement_covariance << noise_std * noise_std;
+
+    UKF::SquareRootCore<LargeScaleState, LargeScaleObs> root;
+    root.state << state_value;
+    root.root_covariance << sigma;
+    root.process_noise_root_covariance.setZero();
+    root.measurement_root_covariance << noise_std;
+
+    LargeScaleObs z;
+    z << state_value;
+    ASSERT_TRUE(standard.measurement_step(z));
+    ASSERT_TRUE(root.measurement_step(z));
+    EXPECT_GE(standard.covariance(0, 0), real_t(0));
+    EXPECT_LE(standard.covariance(0, 0), sigma * sigma);
+    const real_t root_var =
+        root.root_covariance(0, 0) * root.root_covariance(0, 0);
+    EXPECT_GE(root_var, real_t(0));
+    EXPECT_LE(root_var, sigma * sigma);
+  }
+}

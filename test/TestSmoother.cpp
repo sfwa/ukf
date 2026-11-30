@@ -224,3 +224,79 @@ TEST(UnscentedSmoother, SolvesInObservableDirectionsWithMixedStateUnits) {
     EXPECT_NEAR(1, out.state(3), tolerance);
   }
 }
+
+TEST(UnscentedSmoother, RejectsNegativeDominatedAndMultiScaleAsymmetric) {
+  using M2 = UKF::StateVector<UKF::Field<915, UKF::Vector<2>>>;
+  using M3 = UKF::StateVector<UKF::Field<916, UKF::Vector<3>>>;
+
+  const real_t small_pos =
+      sizeof(real_t) == sizeof(float) ? real_t(1e-10) : real_t(1e-20);
+  const real_t large_neg =
+      sizeof(real_t) == sizeof(float) ? real_t(-1e-6) : real_t(-1e-16);
+  M2::CovarianceMatrix neg_dom = M2::CovarianceMatrix::Zero();
+  neg_dom(0, 0) = small_pos;
+  neg_dom(1, 1) = large_neg;
+  M2::CovarianceMatrix gain2;
+  const M2::CovarianceMatrix id2 = M2::CovarianceMatrix::Identity();
+  EXPECT_FALSE(UKF::Detail::smoothing_gain(neg_dom, id2, gain2));
+
+  UKF::SmoothingEstimate<M3> asymmetric;
+  asymmetric.state.setZero();
+  asymmetric.covariance.setZero();
+  asymmetric.covariance(0, 0) = real_t(1e6);
+  asymmetric.covariance(1, 1) = real_t(1e-6);
+  asymmetric.covariance(2, 2) = real_t(1e-6);
+  asymmetric.covariance(1, 2) = real_t(1e-7);
+  UKF::FixedLagSmoother<M3, 1> smoother3;
+  EXPECT_FALSE(smoother3.reset(asymmetric));
+  M3::CovarianceMatrix gain3;
+  const M3::CovarianceMatrix id3 = M3::CovarianceMatrix::Identity();
+  EXPECT_FALSE(UKF::Detail::smoothing_gain(asymmetric.covariance, id3, gain3));
+}
+
+using SymState = UKF::StateVector<UKF::Field<917, UKF::Vector<3>>>;
+using SymSensor = UKF::FixedMeasurementVector<UKF::Field<918, UKF::Vector<2>>>;
+
+namespace UKF {
+template <>
+template <>
+SymState SymState::process_model<>(real_t) const {
+  return *this;
+}
+template <>
+template <>
+UKF::Vector<2> SymSensor::expected_measurement<SymState, 918>(
+    const SymState& state) {
+  return UKF::Vector<2>(state(0) + real_t(0.5) * state(1),
+                        state(1) + real_t(0.3) * state(2));
+}
+}  // namespace UKF
+
+TEST(UnscentedSmoother, CorePosteriorStaysSymmetricForSmootherPush) {
+  UKF::Core<SymState, SymSensor> filter;
+  filter.state.setZero();
+  filter.covariance << real_t(1e4), real_t(5e3), real_t(1e2), real_t(5e3),
+      real_t(1e4), real_t(2e2), real_t(1e2), real_t(2e2), real_t(1e4);
+  filter.process_noise_covariance =
+      SymState::CovarianceMatrix::Identity() * real_t(1e-2);
+  filter.measurement_covariance << real_t(1e-2), real_t(1e-2);
+
+  UKF::FixedLagSmoother<SymState, 2> smoother;
+  ASSERT_TRUE(smoother.reset({filter.state, filter.covariance}));
+  SymSensor z;
+  z << real_t(1), real_t(-1);
+  for (int i = 0; i < 5; ++i) {
+    SymState::CovarianceMatrix cross;
+    ASSERT_TRUE(filter.a_priori_step_with_cross_covariance(cross, real_t(1)));
+    const UKF::SmoothingEstimate<SymState> predicted{filter.state,
+                                                     filter.covariance};
+    ASSERT_TRUE(filter.innovation_step(z));
+    ASSERT_TRUE(filter.a_posteriori_step());
+    EXPECT_TRUE(filter.covariance == filter.covariance.transpose());
+    ASSERT_TRUE(
+        smoother.push(predicted, cross, {filter.state, filter.covariance}));
+  }
+  UKF::SmoothingEstimate<SymState> smoothed;
+  ASSERT_TRUE(smoother.estimate(2, smoothed));
+  EXPECT_TRUE(smoothed.state.allFinite());
+}

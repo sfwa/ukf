@@ -266,3 +266,48 @@ TEST(AngleTest, UnwrappedHeadingTakesTheWholeCorrection) {
     }
   }
 }
+
+/*
+When an Angle sigma offset exceeds pi, calculate_sigma_point_distribution
+wraps that point into [-pi, pi). Root sigma-point deltas must preserve the
+wrapped tangent delta so cross-covariance keeps the right sign and updates
+move toward the observation instead of away from it.
+*/
+template <typename Filter>
+void check_large_angle_sigma_offset() {
+  Filter filter;
+  filter.state.template set_field<Heading>(UKF::Angle(real_t(0)));
+  if constexpr (std::is_same_v<Filter, UKF::Core<AngleState, FixedBearing>>) {
+    filter.covariance.setConstant(real_t(4));
+    filter.process_noise_covariance.setZero();
+    filter.measurement_covariance.setConstant(real_t(0.01));
+  } else {
+    filter.root_covariance.setConstant(real_t(2));
+    filter.process_noise_root_covariance.setZero();
+    filter.measurement_root_covariance.setConstant(real_t(0.1));
+  }
+  FixedBearing z;
+  z.set_field<Bearing>(UKF::Angle(real_t(0.2)));
+  if constexpr (std::is_same_v<Filter, UKF::SquareRootParameterEstimationCore<
+                                           AngleState, FixedBearing>>) {
+    ASSERT_TRUE(filter.step(z));
+  } else {
+    ASSERT_TRUE(filter.measurement_step(z));
+  }
+  const real_t wrapped = UKF::Detail::wrap_angle(
+      real_t(2) * std::sqrt(UKF::Parameters::ScaledDimension<AngleState>));
+  const real_t pxz =
+      real_t(2) * UKF::Parameters::Sigma_WCI<AngleState> * wrapped * wrapped;
+  const real_t expected = (pxz / (pxz + real_t(0.01))) * real_t(0.2);
+  EXPECT_GT(filter.state.template get_field<Heading>().radians(), real_t(0.1));
+  EXPECT_NEAR(expected, filter.state.template get_field<Heading>().radians(),
+              tolerance);
+}
+
+TEST(AngleTest, LargeSigmaOffsetPreservesWrappedCrossCovariance) {
+  check_large_angle_sigma_offset<UKF::Core<AngleState, FixedBearing>>();
+  check_large_angle_sigma_offset<
+      UKF::SquareRootCore<AngleState, FixedBearing>>();
+  check_large_angle_sigma_offset<
+      UKF::SquareRootParameterEstimationCore<AngleState, FixedBearing>>();
+}
