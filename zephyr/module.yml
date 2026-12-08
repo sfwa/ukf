@@ -1,0 +1,4 @@
+name: sfwa_ukf
+build:
+  cmake: zephyr
+  kconfig: zephyr/Kconfig

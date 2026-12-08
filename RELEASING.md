@@ -107,7 +107,7 @@ until CI tests it, and a release notes when one is added.
 | --- | --- |
 | Language | C++17 |
 | Precision | `float` and `double` (`UKF_SINGLE_PRECISION`, `UKF_DOUBLE_PRECISION`) |
-| Compilers | GCC 13 and 15, Clang 18 and 22 on Linux; Apple Clang on the current macOS runner |
+| Compilers | GCC 13 and 15, Clang 18 and 22 on Linux; Apple Clang on the current macOS runner; ESP-IDF v5.4 (`esp32s3`, `esp32c6`) |
 | Eigen | 3.2.8 with this repository's patches (the default download), 3.4.0 and 5.0.0, downloaded or installed |
 | CMake | 3.10 or newer to configure; 3.14 or newer to install the package version file as architecture-independent |
 | Generators | Unix Makefiles and Ninja |
@@ -280,9 +280,11 @@ changes.
 2. In one pull request:
    - set the version in [`include/UKF/Version.h`](include/UKF/Version.h):
      the numbers, `UKF_VERSION_PRERELEASE` (`"rc.1"` for a candidate, `""`
-     for a release) and `UKF_VERSION_STRING` to match. CMake reads the version
-     from this header and refuses to configure if the string and the numbers
-     disagree, so the package version cannot drift from it;
+     for a release) and `UKF_VERSION_STRING` to match, and update `"version"`
+     in [`library.json`](library.json) and `version:` in
+     [`idf_component.yml`](idf_component.yml) to the same string. CMake reads
+     the version from the header and refuses to configure if the string and
+     the numbers disagree, and CI checks that the registry manifests agree;
    - rename `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) to
      `## [X.Y.Z] - YYYY-MM-DD` (or `X.Y.Z-rc.N`) and start a new empty
      `## [Unreleased]`;
@@ -300,8 +302,9 @@ changes.
    The notes are curated, not generated: start from the changelog section and
    add known limitations, migration guidance, the numerical-change entries and
    the contributors to credit.
-5. Close the milestone. On master, set the version to the next planned
-   version with `UKF_VERSION_PRERELEASE "dev"`.
+5. Close the milestone. On master, set the version in `include/UKF/Version.h`,
+   `library.json`, and `idf_component.yml` to the next planned version with
+   `UKF_VERSION_PRERELEASE "dev"`.
 
 A published tag is never moved, deleted and re-created, or force-pushed. A
 mistake in a release is fixed by the next release. The documentation for a
