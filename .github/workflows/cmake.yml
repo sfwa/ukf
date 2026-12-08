@@ -142,6 +142,9 @@ jobs:
     container:
       image: espressif/idf:v5.4
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
