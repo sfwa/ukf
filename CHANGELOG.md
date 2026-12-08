@@ -22,6 +22,8 @@ evidence, and whether to replay or retune).
 - ESP-IDF v5.4 CI builds (`esp32s3` and `esp32c6`) and `compote` component
   packaging checks, plus CI version synchronization checks for `library.json`
   and `idf_component.yml`.
+- Citation metadata in `CITATION.cff` (CFF 1.2.0) with algorithmic paper
+  references and CI version synchronization checks.
 
 ## [1.0.0-rc.2] - 2026-12-08
 

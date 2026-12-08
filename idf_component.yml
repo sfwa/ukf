@@ -32,6 +32,7 @@ files:
     - ".github/**"
     - "AGENTS.md"
     - "CHANGELOG.md"
+    - "CITATION.cff"
     - "CONTRIBUTING.md"
     - "RELEASING.md"
     - "benchmark/**"

@@ -281,10 +281,12 @@ changes.
    - set the version in [`include/UKF/Version.h`](include/UKF/Version.h):
      the numbers, `UKF_VERSION_PRERELEASE` (`"rc.1"` for a candidate, `""`
      for a release) and `UKF_VERSION_STRING` to match, and update `"version"`
-     in [`library.json`](library.json) and `version:` in
-     [`idf_component.yml`](idf_component.yml) to the same string. CMake reads
-     the version from the header and refuses to configure if the string and
-     the numbers disagree, and CI checks that the registry manifests agree;
+     in [`library.json`](library.json), `version:` in
+     [`idf_component.yml`](idf_component.yml), and `version:` in
+     [`CITATION.cff`](CITATION.cff) to the same string. CMake reads the version
+     from the header and refuses to configure if the string and the numbers
+     disagree, and CI checks that the registry manifests and citation metadata
+     agree;
    - rename `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) to
      `## [X.Y.Z] - YYYY-MM-DD` (or `X.Y.Z-rc.N`) and start a new empty
      `## [Unreleased]`;
@@ -301,10 +303,14 @@ changes.
 4. Create a GitHub Release from the tag. Mark a candidate as a pre-release.
    The notes are curated, not generated: start from the changelog section and
    add known limitations, migration guidance, the numerical-change entries and
-   the contributors to credit.
+   the contributors to credit. If Zenodo–GitHub integration is enabled,
+   publishing a non-prerelease GitHub Release archives the release from
+   `CITATION.cff` and mints a version DOI plus (on the first archived release)
+   a permanent Concept DOI; record that Concept DOI in `CITATION.cff` under
+   `identifiers:` after the first archived release.
 5. Close the milestone. On master, set the version in `include/UKF/Version.h`,
-   `library.json`, and `idf_component.yml` to the next planned version with
-   `UKF_VERSION_PRERELEASE "dev"`.
+   `library.json`, `idf_component.yml`, and `CITATION.cff` to the next planned
+   version with `UKF_VERSION_PRERELEASE "dev"`.
 
 A published tag is never moved, deleted and re-created, or force-pushed. A
 mistake in a release is fixed by the next release. The documentation for a
