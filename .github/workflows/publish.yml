@@ -59,4 +59,4 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
         env:
           PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
-        run: pio pkg publish /tmp/ukf.tar.gz --owner sfwa --non-interactive
+        run: pio pkg publish /tmp/ukf.tar.gz --owner sfwa --no-interactive

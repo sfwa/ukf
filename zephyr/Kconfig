@@ -1,6 +1,6 @@
 menuconfig SFWA_UKF
     bool "sfwa/ukf C++17 Unscented Kalman Filter library"
-    depends on CPP && STD_CPP17
+    depends on CPP && STD_CPP_VERSION >= 201703
     help
       Enable the header-only sfwa/ukf C++17 Unscented Kalman Filter library.
       Requires Eigen 3.3 or newer (e.g. Eigen 3.4, Eigen 5, or sfwa/eigen-mcu)
