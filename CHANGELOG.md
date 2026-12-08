@@ -14,6 +14,65 @@ evidence, and whether to replay or retune).
 
 Nothing yet.
 
+## [1.0.0-rc.2] - 2026-12-08
+
+The second candidate for `1.0.0`, fixing numerical and edge-case issues found
+during review of `1.0.0-rc.1` ([#112]).
+
+### Fixed
+
+- Quaternion sigma-point averaging now uses a tangent-space mean around the
+  central sigma point instead of an ambient Euclidean barycentric average,
+  preventing sign inversion and zero-norm singularities when the central
+  weight `Sigma_WM0` is negative and attitude uncertainty is large ([#112]).
+- `covariance_root_with_scales`, `SemidefiniteFactor`, `innovation_root`,
+  `valid_smoothing_estimate` and `smoothing_gain` equilibrate per-row scales
+  and reject negative diagonals, preserving small-scale variances on singular
+  multi-scale positive-semidefinite matrices while rejecting indefinite
+  small-scale entries alongside large-scale states ([#112]).
+- Prior `StateVector` sigma-point deltas are built directly from the scaled
+  covariance root (with periodic wrapping for `Angle` offsets past π and
+  `Quaternion` MRP offsets past a half-turn), preventing `X - x` roundoff
+  cancellation on large state values from breaking Cauchy–Schwarz in
+  `measurement_step()` ([#112]).
+- `FieldVector` zero-reading Jacobians now normalise `v1` and divide by
+  `|v1|`, restoring scale invariance ([#112]).
+- Tightened the `RankUpdate` downdate pass-through tolerance from `sqrt(eps)`
+  to `16 * eps` so `O(sqrt(eps))` cross-terms are retained and indefinite
+  downdates near singular pivots trigger an exact rebuild or rejection
+  ([#112]).
+- `Core::predict()` and `Core::a_posteriori_step()` symmetrise their stored
+  covariances so posteriors remain accepted by `FixedLagSmoother::push()`
+  ([#112]).
+- `SemidefiniteFactor` breaks unit-variance pivot ties by larger original
+  variance and `Detail::whiten` reorders and re-triangularises when an active
+  pivot has much larger sub-diagonal entries, avoiding noise amplification on
+  redundant tiny-scale channels ([#112]).
+- Made `quaternion_to_rotation_vector` norm-invariant for any `MRP_A` and
+  NaN-safe; compactly packed shared fields in
+  `DynamicMeasurementVector::calculate_innovation()` on mismatched field sets;
+  zero-initialised fixed `Core::z_prime` in `Core::Core()`; and
+  triangularised non-lower-triangular roots and validated finiteness at
+  prediction entry in `SquareRootCore` ([#112]).
+
+### Numerical changes
+
+Against `1.0.0-rc.1` ([#112]):
+
+- **Large attitude uncertainty with negative central weight (`Sigma_WM0 < 0`)**:
+  filters with quaternion states or quaternion measurements whose attitude
+  spread is large enough for Euclidean averaging to cancel or flip sign now
+  stay on the manifold. Well-converged attitude filters move only by
+  rounding.
+- **Multi-scale states and redundant channels**: `UKF::Core`,
+  `UKF::SquareRootCore` and `UKF::Smoother` with state or measurement scales
+  spanning many orders of magnitude, or large state values in
+  `measurement_step()`, avoid roundoff-induced indefiniteness and noise
+  amplification. Regression coverage was added in both `double` and `float`
+  with `EIGEN_NO_MALLOC`. Replay recorded data if your filter operates with
+  wide multi-scale states, large initial attitude covariance, or redundant
+  tiny-scale channels; otherwise no retuning is needed.
+
 ## [1.0.0-rc.1] - 2026-11-19
 
 The first candidate for `1.0.0`, which will be the first numbered release.
@@ -227,3 +286,4 @@ and to Erik Andreasson and Niclas Bäckman ([#73]), for their contributions.
 [#106]: https://github.com/sfwa/ukf/pull/106
 [#108]: https://github.com/sfwa/ukf/pull/108
 [#109]: https://github.com/sfwa/ukf/pull/109
+[#112]: https://github.com/sfwa/ukf/pull/112
