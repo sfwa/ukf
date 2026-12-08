@@ -251,11 +251,12 @@ jobs:
               pio = json.load(f)
           if pio.get("version") != expected:
               sys.exit(f"library.json version {pio.get('version')!r} != {expected!r}")
-          with open("idf_component.yml", encoding="utf-8") as f:
-              text = f.read()
-          m = re.search(r'^version:\s*"?([^"\s]+)"?\s*$', text, re.MULTILINE)
-          if not m or m.group(1) != expected:
-              sys.exit(f"idf_component.yml version {m.group(1) if m else None!r} != {expected!r}")
+          for path in ("idf_component.yml", "CITATION.cff"):
+              with open(path, encoding="utf-8") as f:
+                  text = f.read()
+              m = re.search(r'^version:\s*["\']?([^"\'\s#]+)["\']?\s*(?:#.*)?$', text, re.MULTILINE)
+              if not m or m.group(1) != expected:
+                  sys.exit(f"{path} version {m.group(1) if m else None!r} != {expected!r}")
           PY
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then

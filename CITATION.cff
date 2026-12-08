@@ -1,0 +1,84 @@
+cff-version: 1.2.0
+type: software
+message: "If you use this software, please cite it using the metadata from this file."
+title: "UKF"
+version: "1.0.0-dev"
+abstract: >-
+  Header-only C++17 Unscented Kalman Filter library (UKF, square-root UKF,
+  square-root parameter estimation, and unscented Rauch-Tung-Striebel
+  smoothing) on Eigen with fixed-size zero-allocation embedded updates and no
+  C++ exceptions.
+authors:
+  - family-names: "Dyer"
+    given-names: "Daniel"
+  - family-names: "Dyer"
+    given-names: "Ben"
+repository-code: "https://github.com/sfwa/ukf"
+url: "https://github.com/sfwa/ukf"
+license: MIT
+keywords:
+  - unscented-kalman-filter
+  - ukf
+  - square-root-ukf
+  - kalman-filter
+  - state-estimation
+  - sensor-fusion
+  - attitude-estimation
+  - rts-smoother
+  - eigen
+  - embedded
+  - cpp17
+references:
+  - type: conference-paper
+    title: "New extension of the Kalman filter to nonlinear systems"
+    authors:
+      - family-names: "Julier"
+        given-names: "Simon J."
+      - family-names: "Uhlmann"
+        given-names: "Jeffrey K."
+    collection-title: "Proceedings of SPIE: Signal Processing, Sensor Fusion, and Target Recognition VI"
+    volume: 3068
+    start: 182
+    end: 193
+    year: 1997
+    doi: "10.1117/12.280797"
+  - type: article
+    title: "Unscented Filtering for Spacecraft Attitude Estimation"
+    authors:
+      - family-names: "Crassidis"
+        given-names: "John L."
+      - family-names: "Markley"
+        given-names: "F. Landis"
+    journal: "Journal of Guidance, Control, and Dynamics"
+    volume: 26
+    issue: 4
+    start: 536
+    end: 542
+    year: 2003
+    doi: "10.2514/2.5102"
+  - type: conference-paper
+    title: "The square-root unscented Kalman filter for state and parameter-estimation"
+    authors:
+      - family-names: "Merwe"
+        given-names: "Rudolph"
+        name-particle: "van der"
+      - family-names: "Wan"
+        given-names: "Eric A."
+    collection-title: "2001 IEEE International Conference on Acoustics, Speech, and Signal Processing. Proceedings (ICASSP)"
+    volume: 6
+    start: 3461
+    end: 3464
+    year: 2001
+    doi: "10.1109/ICASSP.2001.940586"
+  - type: article
+    title: "Unscented Rauch-Tung-Striebel Smoother"
+    authors:
+      - family-names: "Särkkä"
+        given-names: "Simo"
+    journal: "IEEE Transactions on Automatic Control"
+    volume: 53
+    issue: 3
+    start: 845
+    end: 849
+    year: 2008
+    doi: "10.1109/TAC.2008.919531"
