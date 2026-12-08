@@ -12,7 +12,16 @@ evidence, and whether to replay or retune).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Embedded registry metadata for ESP-IDF (`idf_component.yml`, `Kconfig`, and
+  dual-mode `CMakeLists.txt` depending on `espressif/eigen`), PlatformIO
+  (`library.json`), and Zephyr (`zephyr/module.yml`, `zephyr/Kconfig`,
+  `zephyr/CMakeLists.txt`), plus automated `sfwa/ukf` release publishing
+  (`.github/workflows/publish.yml`).
+- ESP-IDF v5.4 CI builds (`esp32s3` and `esp32c6`) and `compote` component
+  packaging checks, plus CI version synchronization checks for `library.json`
+  and `idf_component.yml`.
 
 ## [1.0.0-rc.2] - 2026-12-08
 

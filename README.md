@@ -20,6 +20,38 @@ made at the same time can each be fused with a
 [measurement-only step](docs/usage-guide.md#independent-observations-at-the-same-time).
 Each filter can be compiled in single or double precision.
 
+## Integration
+
+**CMake `FetchContent`** (or [`CPM.cmake`](https://github.com/cpm-cmake/CPM.cmake): `CPMAddPackage("gh:sfwa/ukf@1.0.0")`):
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(ukf GIT_REPOSITORY https://github.com/sfwa/ukf.git GIT_TAG v1.0.0)
+FetchContent_MakeAvailable(ukf)
+target_link_libraries(my_model PRIVATE ukf::double) # or ukf::single / ukf::ukf
+```
+
+**ESP-IDF** (`idf_component.yml` / `Kconfig` included; pulls `espressif/eigen` automatically):
+
+```sh
+idf.py add-dependency "sfwa/ukf"
+```
+
+**PlatformIO** (`library.json` included; pair with Eigen 3.3+ such as `sfwa/eigen-mcu` or `hideakitai/ArduinoEigen`):
+
+```ini
+lib_deps = sfwa/ukf
+build_flags = -std=gnu++17 -DUKF_SINGLE_PRECISION -DEIGEN_NO_MALLOC
+```
+
+**Zephyr** (`zephyr/module.yml` + `Kconfig` included — add to `west.yml` alongside Eigen and enable `CONFIG_SFWA_UKF=y`):
+
+```yaml
+- name: sfwa_ukf
+  url: https://github.com/sfwa/ukf.git
+  revision: v1.0.0
+```
+
 ## Releases
 
 [![Latest release](https://img.shields.io/github/v/release/sfwa/ukf?include_prereleases&sort=semver)](https://github.com/sfwa/ukf/releases)

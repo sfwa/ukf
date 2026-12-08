@@ -1,0 +1,44 @@
+version: "1.0.0-dev"
+description: >-
+  Header-only C++17 Unscented Kalman Filter (UKF, SR-UKF, parameter estimation,
+  and RTS smoothing) library on Eigen with zero-allocation fixed-size embedded
+  updates and no exceptions.
+license: "MIT"
+url: "https://github.com/sfwa/ukf"
+repository: "https://github.com/sfwa/ukf.git"
+issues: "https://github.com/sfwa/ukf/issues"
+maintainers:
+  - "Ben Dyer"
+tags:
+  - "ukf"
+  - "kalman"
+  - "estimator"
+  - "sensor-fusion"
+  - "ahrs"
+  - "attitude"
+  - "eigen"
+  - "embedded"
+dependencies:
+  idf:
+    version: ">=5.0.0"
+  espressif/eigen:
+    version: ">=3.4.0"
+    public: true
+files:
+  exclude:
+    - ".clang-format"
+    - ".clang-tidy"
+    - ".git-blame-ignore-revs"
+    - ".github/**"
+    - "AGENTS.md"
+    - "CHANGELOG.md"
+    - "CONTRIBUTING.md"
+    - "RELEASING.md"
+    - "benchmark/**"
+    - "cmake/**"
+    - "docs/**"
+    - "examples/**"
+    - "library.json"
+    - "patch/**"
+    - "test/**"
+    - "zephyr/**"

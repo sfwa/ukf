@@ -1,0 +1,34 @@
+menuconfig SFWA_UKF
+    bool "sfwa/ukf C++17 Unscented Kalman Filter library"
+    depends on CPP && STD_CPP_VERSION >= 201703
+    help
+      Enable the header-only sfwa/ukf C++17 Unscented Kalman Filter library.
+      Requires Eigen 3.3 or newer (e.g. Eigen 3.4, Eigen 5, or sfwa/eigen-mcu)
+      on the include path.
+
+if SFWA_UKF
+
+choice SFWA_UKF_PRECISION
+    prompt "Floating-point precision"
+    default SFWA_UKF_PRECISION_SINGLE
+
+config SFWA_UKF_PRECISION_SINGLE
+    bool "Single precision (UKF_SINGLE_PRECISION / float)"
+
+config SFWA_UKF_PRECISION_DOUBLE
+    bool "Double precision (UKF_DOUBLE_PRECISION / double)"
+
+config SFWA_UKF_PRECISION_USER
+    bool "Application-defined (do not define precision macro)"
+
+endchoice
+
+config SFWA_UKF_EIGEN_UNROLLING_LIMIT
+    int "EIGEN_UNROLLING_LIMIT override (-1 for Eigen default)"
+    range -1 10000
+    default -1
+    help
+      When non-negative, defines EIGEN_UNROLLING_LIMIT globally (0 disables
+      Eigen expression unrolling to reduce flash usage).
+
+endif # SFWA_UKF

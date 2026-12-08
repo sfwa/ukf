@@ -1,0 +1,30 @@
+menu "sfwa/ukf"
+
+choice UKF_PRECISION
+    prompt "Floating-point precision"
+    default UKF_PRECISION_SINGLE
+    help
+      Select the scalar precision macro propagated by the UKF component. All
+      interacting translation units must agree on precision.
+
+config UKF_PRECISION_SINGLE
+    bool "Single precision (UKF_SINGLE_PRECISION / float)"
+
+config UKF_PRECISION_DOUBLE
+    bool "Double precision (UKF_DOUBLE_PRECISION / double)"
+
+config UKF_PRECISION_USER
+    bool "Application-defined (do not define precision macro)"
+
+endchoice
+
+config UKF_EIGEN_UNROLLING_LIMIT
+    int "EIGEN_UNROLLING_LIMIT override (-1 for Eigen default)"
+    range -1 10000
+    default -1
+    help
+      When non-negative, defines EIGEN_UNROLLING_LIMIT for targets linking
+      sfwa/ukf (0 disables Eigen expression unrolling to reduce flash size).
+      Leave at -1 to keep Eigen's default (100).
+
+endmenu

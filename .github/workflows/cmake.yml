@@ -136,18 +136,127 @@ jobs:
       - name: clang-tidy over the tests, benchmarks and examples, and the headers they include (.clang-tidy)
         run: run-clang-tidy-18 -p build -quiet -j 4 "$PWD/(test|benchmark|examples)/"
 
+  esp32:
+    name: ESP-IDF build (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    container:
+      image: espressif/idf:v5.4
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [esp32s3, esp32c6]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Pack ESP-IDF component manifest
+        if: matrix.target == 'esp32s3'
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          compote component pack --name ukf --dest-dir /tmp/compote-dist
+
+      - name: Build ESP-IDF smoke application
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          app_dir=/tmp/esp32-smoke
+          rm -rf "$app_dir"
+          mkdir -p "$app_dir/main"
+          cat > "$app_dir/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+          project(ukf_esp32_smoke)
+          EOF
+          cat > "$app_dir/main/CMakeLists.txt" <<'EOF'
+          idf_component_register(SRCS "main.cpp" INCLUDE_DIRS ".")
+          EOF
+          cat > "$app_dir/main/idf_component.yml" <<EOF
+          dependencies:
+            sfwa/ukf:
+              override_path: "${GITHUB_WORKSPACE}"
+          EOF
+          cat > "$app_dir/main/main.cpp" <<'EOF'
+          #define EIGEN_NO_MALLOC
+          #include <cstdio>
+          #include "UKF/Core.h"
+          #include "UKF/MeasurementVector.h"
+          #include "UKF/StateVector.h"
+
+          enum SmokeFields { Position, Velocity, PosMeas };
+          using SmokeState = UKF::StateVector<
+              UKF::Field<Position, real_t>,
+              UKF::Field<Velocity, real_t>>;
+          using SmokeMeas = UKF::FixedMeasurementVector<
+              UKF::Field<PosMeas, real_t>>;
+
+          namespace UKF {
+          template <>
+          template <>
+          SmokeState SmokeState::derivative<>() const {
+              SmokeState d;
+              d.set_field<Position>(get_field<Velocity>());
+              d.set_field<Velocity>(real_t(0));
+              return d;
+          }
+
+          template <>
+          template <>
+          real_t SmokeMeas::expected_measurement<SmokeState, PosMeas>(
+                  const SmokeState& s) {
+              return s.get_field<Position>();
+          }
+          }  // namespace UKF
+
+          extern "C" void app_main(void) {
+              UKF::SquareRootCore<SmokeState, SmokeMeas, UKF::IntegratorRK4> f;
+              f.state.set_field<Position>(real_t(1));
+              f.state.set_field<Velocity>(real_t(0.5));
+              f.root_covariance = SmokeState::CovarianceMatrix::Identity();
+              f.process_noise_root_covariance =
+                  SmokeState::CovarianceMatrix::Identity() * real_t(0.01);
+              f.measurement_root_covariance << real_t(0.1);
+              SmokeMeas z;
+              z.set_field<PosMeas>(real_t(1.05));
+              const bool ok = f.step(real_t(0.01), z);
+              std::printf("ukf ok=%d pos=%.3f\n", ok ? 1 : 0,
+                          static_cast<double>(f.state.get_field<Position>()));
+          }
+          EOF
+          cd "$app_dir"
+          idf.py set-target "${{ matrix.target }}"
+          idf.py build
+
   version:
-    name: Version header, CMake package and release tag agree
+    name: Version header, CMake package, registry manifests and release tag agree
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
-      - name: Read the version as CMake does, and check a release tag against it
+      - name: Read the version as CMake does, and check registry manifests and release tag against it
         run: |
           cmake -S . -B build -DUKF_BUILD_TESTS=OFF -DUKF_BUILD_BENCHMARKS=OFF -DUKF_BUILD_EXAMPLES=OFF
           version=$(sed -n 's/^#define UKF_VERSION_STRING "\(.*\)"$/\1/p' include/UKF/Version.h)
           echo "Version header: $version"
+          python3 - "$version" <<'PY'
+          import json, re, sys
+          expected = sys.argv[1]
+          with open("library.json", encoding="utf-8") as f:
+              pio = json.load(f)
+          if pio.get("version") != expected:
+              sys.exit(f"library.json version {pio.get('version')!r} != {expected!r}")
+          with open("idf_component.yml", encoding="utf-8") as f:
+              text = f.read()
+          m = re.search(r'^version:\s*"?([^"\s]+)"?\s*$', text, re.MULTILINE)
+          if not m or m.group(1) != expected:
+              sys.exit(f"idf_component.yml version {m.group(1) if m else None!r} != {expected!r}")
+          PY
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
               echo "::error::Tag ${GITHUB_REF_NAME} does not match UKF_VERSION_STRING ${version}"

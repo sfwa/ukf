@@ -1,0 +1,62 @@
+name: Publish packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Pack and validate without uploading to registries"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  esp-idf:
+    name: ESP-IDF Component Registry (sfwa/ukf)
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Upload component via OIDC
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        uses: espressif/upload-components-ci-action@v2
+        with:
+          namespace: "sfwa"
+          components: "ukf: ."
+          skip_pre_release: true
+
+      - name: Dry-run component pack
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          python3 -m pip install --upgrade idf-component-manager
+          compote component pack --name ukf
+
+  platformio:
+    name: PlatformIO Registry (sfwa/ukf)
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO Core
+        run: python -m pip install --upgrade platformio
+
+      - name: Pack and validate library.json
+        run: pio pkg pack --output /tmp/ukf.tar.gz
+
+      - name: Publish to PlatformIO Registry
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        env:
+          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
+        run: pio pkg publish /tmp/ukf.tar.gz --owner sfwa --no-interactive

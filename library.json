@@ -1,0 +1,50 @@
+{
+  "$schema": "https://raw.githubusercontent.com/platformio/platformio-core/master/platformio/assets/schema/library.json",
+  "name": "ukf",
+  "version": "1.0.0-dev",
+  "description": "Header-only C++17 Unscented Kalman Filter (UKF, SR-UKF, parameter estimation, and RTS smoothing) library on Eigen with zero-allocation embedded updates and no exceptions.",
+  "keywords": [
+    "ukf",
+    "kalman",
+    "filter",
+    "estimator",
+    "sensor-fusion",
+    "ahrs",
+    "attitude",
+    "quaternion",
+    "eigen",
+    "embedded"
+  ],
+  "homepage": "https://github.com/sfwa/ukf",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sfwa/ukf.git"
+  },
+  "authors": [
+    {
+      "name": "Ben Dyer",
+      "url": "https://github.com/sfwa",
+      "maintainer": true
+    }
+  ],
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": [
+    "UKF/Core.h",
+    "UKF/StateVector.h",
+    "UKF/MeasurementVector.h",
+    "UKF/Smoother.h"
+  ],
+  "build": {
+    "includeDir": "include"
+  },
+  "export": {
+    "include": [
+      "include/UKF/*",
+      "library.json",
+      "LICENSE",
+      "README.md"
+    ]
+  }
+}

@@ -1,5 +1,33 @@
 cmake_minimum_required(VERSION 3.10 FATAL_ERROR)
 
+# When included as an ESP-IDF component (via idf_component.yml, components/, or
+# EXTRA_COMPONENT_DIRS), register with idf_component_register() and return before
+# defining standalone CMake project/install targets. Guard on COMPONENT_DIR matching
+# this directory so add_subdirectory() from another ESP-IDF component (such as
+# examples/esp32s31_benchmark) still gets the standard CMake library targets below.
+if(ESP_PLATFORM AND DEFINED COMPONENT_DIR)
+    get_filename_component(_ukf_comp_dir "${COMPONENT_DIR}" REALPATH)
+    get_filename_component(_ukf_cur_dir "${CMAKE_CURRENT_LIST_DIR}" REALPATH)
+    if(_ukf_comp_dir STREQUAL _ukf_cur_dir)
+        idf_component_register(
+            INCLUDE_DIRS "include"
+        )
+        if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+            target_compile_features(${COMPONENT_LIB} INTERFACE cxx_std_17)
+            if(CONFIG_UKF_PRECISION_SINGLE)
+                target_compile_definitions(${COMPONENT_LIB} INTERFACE UKF_SINGLE_PRECISION)
+            elseif(CONFIG_UKF_PRECISION_DOUBLE)
+                target_compile_definitions(${COMPONENT_LIB} INTERFACE UKF_DOUBLE_PRECISION)
+            endif()
+            if(DEFINED CONFIG_UKF_EIGEN_UNROLLING_LIMIT AND CONFIG_UKF_EIGEN_UNROLLING_LIMIT GREATER_EQUAL 0)
+                target_compile_definitions(${COMPONENT_LIB} INTERFACE
+                    EIGEN_UNROLLING_LIMIT=${CONFIG_UKF_EIGEN_UNROLLING_LIMIT})
+            endif()
+        endif()
+        return()
+    endif()
+endif()
+
 # The version is written once, in include/UKF/Version.h.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/ReadVersion.cmake)
 read_version(${CMAKE_CURRENT_LIST_DIR}/include/UKF/Version.h UKF ukf_version ukf_version_prerelease)
