@@ -140,8 +140,11 @@ target_link_libraries(my_model PRIVATE ukf::double)
 
 The package accepts a request for any earlier version with the same major
 version, and sets `ukf_VERSION` and `ukf_VERSION_PRERELEASE`. A pre-release,
-such as master's `1.0.0-dev` or `1.0.0-rc.1`, comes before `1.0.0`, so it does
-not meet a request for `1.0`: find it with `find_package(ukf REQUIRED CONFIG)`. In code,
+such as `1.0.1-dev` or `1.1.0-rc.1`, comes before its corresponding release
+(`1.0.1` or `1.1.0`), so it meets requests for earlier versions in the same
+major line (such as `1.0`) but not its own final version; a pre-release of a
+new major version (such as `2.0.0-rc.1`) must be found without a version via
+`find_package(ukf REQUIRED CONFIG)`. In code,
 `UKF/Version.h` defines `UKF_VERSION_STRING` and `UKF_VERSION` (10000 times
 the major version, plus 100 times the minor, plus the patch). To build
 against a release rather than master, check out or fetch its tag, such as

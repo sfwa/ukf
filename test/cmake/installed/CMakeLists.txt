@@ -9,10 +9,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 enable_testing()
 # A release meets a request for its major version, since the package is
-# source compatible within a major version. A pre-release, such as master's
-# 1.0.0-dev, comes before 1.0.0 and is found without a version.
+# source compatible within a major version. A pre-release precedes its final
+# release (X.Y.Z-rc.1 or X.Y.Z-dev comes before X.Y.Z), so it meets requests
+# only for earlier versions in the same major line; a pre-release of X.0.0 is
+# found without a version.
 find_package(ukf REQUIRED CONFIG)
-if(ukf_VERSION_PRERELEASE STREQUAL "")
+if(ukf_VERSION_PRERELEASE STREQUAL "" OR ukf_VERSION VERSION_GREATER "${ukf_VERSION_MAJOR}.0.0")
     find_package(ukf ${ukf_VERSION_MAJOR}.0 REQUIRED CONFIG)
 endif()
 
@@ -40,9 +42,24 @@ expect_request(${next_major}.0 FALSE FALSE)
 if(ukf_VERSION_PRERELEASE STREQUAL "")
     expect_request(${ukf_VERSION} TRUE TRUE)
 else()
-    # 1.0.0-rc.1 must not pass for 1.0.0, exactly or otherwise.
+    # A pre-release must not pass for its own final version, exactly or
+    # otherwise, and is compatible only with requests for earlier versions in
+    # the same major line.
     expect_request(${ukf_VERSION} FALSE FALSE)
-    expect_request(${ukf_VERSION_MAJOR} FALSE FALSE)
+    if(ukf_VERSION VERSION_GREATER "${ukf_VERSION_MAJOR}.0.0")
+        expect_request(${ukf_VERSION_MAJOR} TRUE FALSE)
+        expect_request(${ukf_VERSION_MAJOR}.0 TRUE FALSE)
+    else()
+        expect_request(${ukf_VERSION_MAJOR} FALSE FALSE)
+        expect_request(${ukf_VERSION_MAJOR}.0 FALSE FALSE)
+    endif()
+    if(ukf_VERSION_MINOR GREATER 0)
+        if(ukf_VERSION_PATCH GREATER 0)
+            expect_request(${ukf_VERSION_MAJOR}.${ukf_VERSION_MINOR} TRUE FALSE)
+        else()
+            expect_request(${ukf_VERSION_MAJOR}.${ukf_VERSION_MINOR} FALSE FALSE)
+        endif()
+    endif()
 endif()
 set(ukf_version_string ${ukf_VERSION})
 if(NOT ukf_VERSION_PRERELEASE STREQUAL "")
