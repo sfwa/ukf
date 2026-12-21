@@ -1,5 +1,7 @@
 # UKF
 
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25480827-007ec6)](https://doi.org/10.5281/zenodo.25480827)
+
 A C++17 Unscented Kalman Filter library for state and parameter estimation,
 using [Eigen](https://eigen.tuxfamily.org) for linear algebra. Fixed-size and
 bounded measurement storage support embedded applications without Eigen heap
@@ -56,10 +58,10 @@ build_flags = -std=gnu++17 -DUKF_SINGLE_PRECISION -DEIGEN_NO_MALLOC
 
 [![Latest release](https://img.shields.io/github/v/release/sfwa/ukf)](https://github.com/sfwa/ukf/releases/latest)
 
-UKF uses [Semantic Versioning](https://semver.org). This is `1.0.0`, the
-first stable release of UKF; use the
-[latest release](https://github.com/sfwa/ukf/releases/latest) and
-[pin it by its tag](RELEASING.md#using-a-release).
+UKF uses [Semantic Versioning](https://semver.org). Use the
+[latest release](https://github.com/sfwa/ukf/releases/latest) (`1.0.0`) and
+[pin it by its tag](RELEASING.md#using-a-release); `master` carries
+`1.0.1-dev` and is not a version to pin.
 
 - [RELEASING.md](RELEASING.md): the compatibility contract (which interfaces,
   conventions, build options and configurations a release supports, and
