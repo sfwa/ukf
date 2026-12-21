@@ -2,8 +2,12 @@ cff-version: 1.2.0
 type: software
 message: "If you use this software, please cite it using the metadata from this file."
 title: "UKF"
-version: "1.0.0"
-date-released: "2026-12-21"
+version: "1.0.1-dev"
+doi: "10.5281/zenodo.25480827"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25480827"
+    description: "Zenodo Concept DOI (all versions)"
 abstract: >-
   Header-only C++17 Unscented Kalman Filter library (UKF, square-root UKF,
   square-root parameter estimation, and unscented Rauch-Tung-Striebel

@@ -12,7 +12,15 @@ evidence, and whether to replay or retune).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Zenodo Concept DOI (`10.5281/zenodo.25480827`) in `CITATION.cff` and
+  Shields.io DOI badge in `README.md`.
+
+### Changed
+
+- Amended `RELEASING.md` so post-release `-dev` version bumps are folded into
+  the first post-release pull request rather than opened as a standalone PR.
 
 ## [1.0.0] - 2026-12-21
 

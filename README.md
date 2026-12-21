@@ -1,5 +1,7 @@
 # UKF
 
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25480827-007ec6)](https://doi.org/10.5281/zenodo.25480827)
+
 A C++17 Unscented Kalman Filter library for state and parameter estimation,
 using [Eigen](https://eigen.tuxfamily.org) for linear algebra. Fixed-size and
 bounded measurement storage support embedded applications without Eigen heap
@@ -56,10 +58,10 @@ build_flags = -std=gnu++17 -DUKF_SINGLE_PRECISION -DEIGEN_NO_MALLOC
 
 [![Latest release](https://img.shields.io/github/v/release/sfwa/ukf)](https://github.com/sfwa/ukf/releases/latest)
 
-UKF uses [Semantic Versioning](https://semver.org). This is `1.0.0`, the
-first stable release of UKF; use the
-[latest release](https://github.com/sfwa/ukf/releases/latest) and
-[pin it by its tag](RELEASING.md#using-a-release).
+UKF uses [Semantic Versioning](https://semver.org). Use the
+[latest release](https://github.com/sfwa/ukf/releases/latest) (`1.0.0`) and
+[pin it by its tag](RELEASING.md#using-a-release); `master` carries
+`1.0.1-dev` and is not a version to pin.
 
 - [RELEASING.md](RELEASING.md): the compatibility contract (which interfaces,
   conventions, build options and configurations a release supports, and
@@ -138,8 +140,11 @@ target_link_libraries(my_model PRIVATE ukf::double)
 
 The package accepts a request for any earlier version with the same major
 version, and sets `ukf_VERSION` and `ukf_VERSION_PRERELEASE`. A pre-release,
-such as master's `1.0.0-dev` or `1.0.0-rc.1`, comes before `1.0.0`, so it does
-not meet a request for `1.0`: find it with `find_package(ukf REQUIRED CONFIG)`. In code,
+such as `1.0.1-dev` or `1.1.0-rc.1`, comes before its corresponding release
+(`1.0.1` or `1.1.0`), so it meets requests for earlier versions in the same
+major line (such as `1.0`) but not its own final version; a pre-release of a
+new major version (such as `2.0.0-rc.1`) must be found without a version via
+`find_package(ukf REQUIRED CONFIG)`. In code,
 `UKF/Version.h` defines `UKF_VERSION_STRING` and `UKF_VERSION` (10000 times
 the major version, plus 100 times the minor, plus the patch). To build
 against a release rather than master, check out or fetch its tag, such as
