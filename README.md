@@ -54,17 +54,12 @@ build_flags = -std=gnu++17 -DUKF_SINGLE_PRECISION -DEIGEN_NO_MALLOC
 
 ## Releases
 
-[![Latest release](https://img.shields.io/github/v/release/sfwa/ukf?include_prereleases&sort=semver)](https://github.com/sfwa/ukf/releases)
+[![Latest release](https://img.shields.io/github/v/release/sfwa/ukf)](https://github.com/sfwa/ukf/releases/latest)
 
-UKF uses [Semantic Versioning](https://semver.org). `1.0.0-rc.2` is the
-second candidate for the first release, `1.0.0`. A candidate is for trying
-against your own project before the release: pin it by its tag,
-`v1.0.0-rc.2`, and report anything that breaks. Blockers found are fixed in a
-further candidate, and `1.0.0` is made from the last candidate without one
-([the path to 1.0.0](RELEASING.md#the-path-to-100)). Master is `1.0.0-dev`,
-the work towards that release, and is not a version to pin. Once there is a
-release, use the [latest release](https://github.com/sfwa/ukf/releases/latest)
-and [pin it by its tag](RELEASING.md#using-a-release).
+UKF uses [Semantic Versioning](https://semver.org). This is `1.0.0`, the
+first stable release of UKF; use the
+[latest release](https://github.com/sfwa/ukf/releases/latest) and
+[pin it by its tag](RELEASING.md#using-a-release).
 
 - [RELEASING.md](RELEASING.md): the compatibility contract (which interfaces,
   conventions, build options and configurations a release supports, and

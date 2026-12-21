@@ -2,7 +2,8 @@ cff-version: 1.2.0
 type: software
 message: "If you use this software, please cite it using the metadata from this file."
 title: "UKF"
-version: "1.0.0-dev"
+version: "1.0.0"
+date-released: "2026-12-21"
 abstract: >-
   Header-only C++17 Unscented Kalman Filter library (UKF, square-root UKF,
   square-root parameter estimation, and unscented Rauch-Tung-Striebel
