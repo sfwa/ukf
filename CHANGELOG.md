@@ -12,18 +12,26 @@ evidence, and whether to replay or retune).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [1.0.0] - 2026-12-21
+
+First stable release of UKF, building on `1.0.0-rc.2` (no filter mathematics
+changes since `1.0.0-rc.2`) with embedded registry packaging for ESP-IDF,
+PlatformIO, and Zephyr, ESP-IDF v5.4 CI builds, and `CITATION.cff` metadata.
+
 ### Added
 
 - Embedded registry metadata for ESP-IDF (`idf_component.yml`, `Kconfig`, and
   dual-mode `CMakeLists.txt` depending on `espressif/eigen`), PlatformIO
   (`library.json`), and Zephyr (`zephyr/module.yml`, `zephyr/Kconfig`,
   `zephyr/CMakeLists.txt`), plus automated `sfwa/ukf` release publishing
-  (`.github/workflows/publish.yml`).
+  (`.github/workflows/publish.yml`) ([#115]).
 - ESP-IDF v5.4 CI builds (`esp32s3` and `esp32c6`) and `compote` component
-  packaging checks, plus CI version synchronization checks for `library.json`
-  and `idf_component.yml`.
+  packaging checks, plus CI version synchronization checks for `library.json`,
+  `idf_component.yml`, and `CITATION.cff` ([#115], [#116]).
 - Citation metadata in `CITATION.cff` (CFF 1.2.0) with algorithmic paper
-  references and CI version synchronization checks.
+  references and CI version synchronization checks ([#116]).
 
 ## [1.0.0-rc.2] - 2026-12-08
 
@@ -298,3 +306,5 @@ and to Erik Andreasson and Niclas Bäckman ([#73]), for their contributions.
 [#108]: https://github.com/sfwa/ukf/pull/108
 [#109]: https://github.com/sfwa/ukf/pull/109
 [#112]: https://github.com/sfwa/ukf/pull/112
+[#115]: https://github.com/sfwa/ukf/pull/115
+[#116]: https://github.com/sfwa/ukf/pull/116

@@ -1,4 +1,4 @@
-version: "1.0.0-dev"
+version: "1.0.0"
 description: >-
   Header-only C++17 Unscented Kalman Filter (UKF, SR-UKF, parameter estimation,
   and RTS smoothing) library on Eigen with zero-allocation fixed-size embedded
